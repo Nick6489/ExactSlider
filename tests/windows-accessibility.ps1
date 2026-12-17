@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,Accessibility
 Add-Type -CompilerOptions "/nowarn:1701" -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase,Accessibility -TypeDefinition 'using System.Windows.Automation; using System; using System.Runtime.InteropServices;
 public class SliderProbe {
+    [DllImport("user32.dll")] public static extern IntPtr GetNextDlgTabItem(IntPtr dialog, IntPtr current, bool previous);
     [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, int key, int flags);
     public static void Zero(IntPtr hwnd, bool keypad) {
         int key = keypad ? 0x60 : 0x30;
@@ -85,6 +86,13 @@ try {
                 [SliderProbe]::Zero($s.Current.NativeWindowHandle, $keypad)
                 Start-Sleep -Milliseconds 150
                 if ($r.Current.Value -ne 0 -or $obj.accValue(0) -ne "0.000 dB") { throw "Gain detent failed, keypad=$keypad" }
+                if ($s.Current.Name -eq 'Filter gain') {
+                    $frequency = $sliders | Where-Object { $_.Current.Name -eq 'Filter frequency' }
+                    $previous = [SliderProbe]::GetNextDlgTabItem($p.MainWindowHandle, $s.Current.NativeWindowHandle, $true)
+                    if ($previous.ToInt64() -ne $frequency.Current.NativeWindowHandle) { throw 'Shift+Tab target after 0 must be Filter frequency' }
+                    $next = [SliderProbe]::GetNextDlgTabItem($p.MainWindowHandle, $previous, $false)
+                    if ($next.ToInt64() -ne $s.Current.NativeWindowHandle) { throw 'Tab must return to the accessible Filter gain slider' }
+                }
             }
             "Gain writes, fine adjustment, events and detent passed"
         }

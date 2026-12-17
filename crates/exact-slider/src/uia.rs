@@ -174,6 +174,21 @@ pub(super) fn compose(face: wxdragon::prelude::Panel, slider: wxdragon::prelude:
     face.set_can_focus(true);
     face.enable_focus_from_keyboard();
     face.set_accessibility_role(AccRole::Slider);
+    // wx keyboard traversal and the Win32 dialog manager must agree. A
+    // WS_EX_CONTROLPARENT is traversed as a container, so a reverse lookup
+    // starting at the focused face can miss it and wrap to the last control.
+    let host = HWND(face.get_handle());
+    let track = HWND(slider.get_handle());
+    unsafe {
+        let tab = WS_TABSTOP.0 as i32;
+        SetWindowLongW(track, GWL_STYLE, GetWindowLongW(track, GWL_STYLE) & !tab);
+        SetWindowLongW(host, GWL_STYLE, GetWindowLongW(host, GWL_STYLE) | tab);
+        SetWindowLongW(
+            host,
+            GWL_EXSTYLE,
+            GetWindowLongW(host, GWL_EXSTYLE) & !(WS_EX_CONTROLPARENT.0 as i32),
+        );
+    }
     let size = slider.get_best_size();
     let pad = face.from_dip(Size::new(2, 2)).width.max(1);
     face.set_min_size(Size::new(size.width + 2 * pad, size.height + 2 * pad));
