@@ -21,6 +21,7 @@ pub(crate) struct Model {
     pub unit: String,
     pub editing: bool,
     pub ticks: i32,
+    mapped_max: f64,
 }
 impl Default for Model {
     fn default() -> Self {
@@ -37,6 +38,7 @@ impl Default for Model {
             unit: String::new(),
             editing: false,
             ticks: 100,
+            mapped_max: 100.,
         }
     }
 }
@@ -53,10 +55,19 @@ impl Model {
         {
             return Err("Invalid range, unit, precision or increment");
         }
+        // Reserve a full final position interval even for a partial grid cell.
+        let count = span / self.resolution;
+        let whole = count.round();
+        self.mapped_max = if count <= 1. || (count - whole).abs() <= 8. * f64::EPSILON * count {
+            self.max
+        } else {
+            count.ceil().mul_add(self.resolution, self.min)
+        };
+        let span = self.mapped_max - self.min;
         let ticks = match self.mapping {
             Mapping::Linear => span / self.resolution,
             Mapping::Logarithmic if self.min > 0. => {
-                self.max * (span / self.min).ln_1p() / self.resolution
+                (self.mapped_max / self.resolution) * (span / self.min).ln_1p()
             }
             _ => return Err("Logarithmic ranges must be positive"),
         };
@@ -72,7 +83,7 @@ impl Model {
         Ok(())
     }
     fn snap(&self, v: f64) -> f64 {
-        if v == self.max {
+        if v >= self.max {
             return v + 0.;
         }
         let n = (v - self.min) / self.resolution;
@@ -108,11 +119,14 @@ impl Model {
             .unwrap()
     }
     pub fn position(&self) -> i32 {
+        if self.value == self.max {
+            return self.ticks;
+        }
         let f = match self.mapping {
-            Mapping::Linear => (self.value - self.min) / (self.max - self.min),
+            Mapping::Linear => (self.value - self.min) / (self.mapped_max - self.min),
             Mapping::Logarithmic => {
                 ((self.value - self.min) / self.min).ln_1p()
-                    / ((self.max - self.min) / self.min).ln_1p()
+                    / ((self.mapped_max - self.min) / self.min).ln_1p()
             }
         };
         (f * self.ticks as f64).round() as i32
@@ -125,12 +139,18 @@ impl Model {
             return self.max;
         }
         let f = pos as f64 / self.ticks as f64;
-        self.snap(match self.mapping {
-            Mapping::Linear => f.mul_add(self.max - self.min, self.min),
+        let raw = match self.mapping {
+            Mapping::Linear => f.mul_add(self.mapped_max - self.min, self.min),
             Mapping::Logarithmic => {
-                self.min * (f * ((self.max - self.min) / self.min).ln_1p()).exp()
+                self.min * (f * ((self.mapped_max - self.min) / self.min).ln_1p()).exp()
             }
-        })
+        };
+        if self.mapped_max > self.max {
+            let index = ((raw - self.min) / self.resolution).round();
+            self.snap(index.mul_add(self.resolution, self.min))
+        } else {
+            self.snap(raw)
+        }
     }
     pub fn display(&self) -> String {
         format!("{:.*} {}", self.precision, self.value, self.unit)
@@ -238,6 +258,28 @@ mod tests {
         assert!(m.update(m.reset, true).unwrap());
         assert!(!m.update(-0., true).unwrap());
         assert!(!m.value.is_sign_negative());
+    }
+    #[test]
+    fn partial_intervals() {
+        for mapping in [Mapping::Linear, Mapping::Logarithmic] {
+            let mut m = Model {
+                min: 1.,
+                max: 10.01,
+                resolution: 0.3,
+                mapping,
+                ..Model::default()
+            };
+            m.configure().unwrap();
+            for i in 0..=30 {
+                m.update(1. + i as f64 * 0.3, false).unwrap();
+                assert_eq!(m.at(m.position()), m.value)
+            }
+            m.update(10.01, false).unwrap();
+            assert_eq!(m.position(), m.ticks);
+            m.resolution = 0.5;
+            m.configure().unwrap();
+            assert_eq!(m.value, 10.01);
+        }
     }
     #[test]
     fn ranges() {

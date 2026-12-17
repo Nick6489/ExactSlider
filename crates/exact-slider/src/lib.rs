@@ -193,6 +193,12 @@ impl ExactSlider {
     pub fn set_page_step(&self, s: f64) -> Result {
         self.configure(|m| m.page = s)
     }
+    fn notify(&self, v: f64) {
+        let callbacks = self.0.changed.borrow().clone();
+        for f in callbacks {
+            f(v)
+        }
+    }
     fn sync(&self, fire: bool) {
         let m = self.0.m.borrow().clone();
         self.0.slider.set_value(m.position());
@@ -201,13 +207,13 @@ impl ExactSlider {
             .slider
             .set_accessibility_description("Press Enter to type an exact value");
         if fire {
-            let callbacks = self.0.changed.borrow().clone();
-            for f in callbacks {
-                f(m.value)
-            }
+            self.notify(m.value)
         }
     }
     pub fn begin_edit(&self) {
+        if !self.is_valid() || !self.is_enabled() || !self.is_shown() {
+            return;
+        }
         let draft = self.0.m.borrow_mut().begin();
         if let Some(s) = draft {
             self.0.blur.set(false);
@@ -255,7 +261,7 @@ impl ExactSlider {
                 f(s.clone())
             }
         } else if result == Ok(true) {
-            self.sync(true)
+            self.notify(self.value())
         }
     }
     fn bind(&self) {
