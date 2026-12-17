@@ -1,2 +1,336 @@
+//! Native wxDragon slider with temporary exact entry. See the basic example.
 mod model;
-pub use model::Mapping;
+use model::Model;
+pub use model::{Mapping, Result};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use wxdragon::{keycode::*, prelude::*};
+
+pub struct Builder<'a> {
+    parent: &'a dyn WxWidget,
+    name: String,
+    m: Model,
+    initial: Option<f64>,
+    default: Option<f64>,
+}
+macro_rules! option {
+    ($method:ident,$field:ident,$ty:ty) => {
+        pub fn $method(mut self, v: $ty) -> Self {
+            self.m.$field = v;
+            self
+        }
+    };
+}
+impl Builder<'_> {
+    option!(with_resolution, resolution, f64);
+    option!(with_step, step, f64);
+    option!(with_page_step, page, f64);
+    option!(with_mapping, mapping, Mapping);
+    option!(with_precision, precision, usize);
+    pub fn with_unit(mut self, v: &str) -> Self {
+        self.m.unit = v.into();
+        self
+    }
+    pub fn with_name(mut self, v: &str) -> Self {
+        self.name = v.into();
+        self
+    }
+    pub fn with_range(mut self, min: f64, max: f64) -> Self {
+        self.m.min = min;
+        self.m.max = max;
+        self
+    }
+    pub fn with_value(mut self, v: f64) -> Self {
+        self.initial = Some(v);
+        self
+    }
+    pub fn with_default_value(mut self, v: f64) -> Self {
+        self.default = Some(v);
+        self
+    }
+    pub fn build(mut self) -> Result<ExactSlider> {
+        let m = &mut self.m;
+        m.configure()?;
+        m.update(self.initial.unwrap_or(m.value), false)?;
+        m.reset = m.value;
+        if let Some(d) = self.default {
+            let mut temp = m.clone();
+            temp.update(d, false)?;
+            m.reset = temp.value
+        }
+        let panel = Panel::builder(self.parent).build();
+        let label = StaticText::builder(&panel).with_label(&self.name).build();
+        let slider = Slider::builder(&panel)
+            .with_max_value(m.ticks)
+            .with_value(m.position())
+            .build();
+        let edit = TextCtrl::builder(&panel).build();
+        edit.show(false);
+        let size = slider.get_best_size();
+        let other = edit.get_best_size();
+        panel.set_min_size(Size::new(
+            size.width.max(other.width),
+            size.height.max(other.height) + label.get_best_size().height,
+        ));
+        let layout = BoxSizer::builder(Orientation::Vertical).build();
+        layout.add(&label, 0, SizerFlag::Expand, 0);
+        layout.add(&slider, 1, SizerFlag::Expand, 0);
+        layout.add(&edit, 1, SizerFlag::Expand, 0);
+        panel.set_sizer(layout, true);
+        let x = ExactSlider(Rc::new(Inner {
+            panel,
+            label,
+            slider,
+            edit,
+            m: RefCell::new(self.m),
+            blur: Cell::default(),
+            changed: RefCell::default(),
+            error: RefCell::default(),
+        }));
+        x.set_name(&self.name);
+        x.sync(false);
+        x.bind();
+        Ok(x)
+    }
+}
+type Listeners<T> = RefCell<Vec<Rc<dyn Fn(T)>>>;
+struct Inner {
+    panel: Panel,
+    label: StaticText,
+    slider: Slider,
+    edit: TextCtrl,
+    m: RefCell<Model>,
+    blur: Cell<bool>,
+    changed: Listeners<f64>,
+    error: Listeners<String>,
+}
+/// Cloneable handle. Native children are owned by their wx parent.
+#[derive(Clone)]
+pub struct ExactSlider(Rc<Inner>);
+impl WxWidget for ExactSlider {
+    fn handle_ptr(&self) -> *mut wxdragon::ffi::wxd_Window_t {
+        self.0.panel.handle_ptr()
+    }
+    fn is_valid(&self) -> bool {
+        self.0.panel.is_valid()
+    }
+    fn set_focus(&self) {
+        if self.is_editing() {
+            self.0.edit.set_focus()
+        } else {
+            self.0.slider.set_focus()
+        }
+    }
+    fn set_name(&self, name: &str) {
+        self.0.label.set_label(name);
+        for w in [&self.0.slider as &dyn WxWidget, &self.0.edit] {
+            w.set_name(name);
+            w.set_accessibility_label(name)
+        }
+    }
+}
+impl ExactSlider {
+    pub fn builder(parent: &dyn WxWidget) -> Builder<'_> {
+        Builder {
+            parent,
+            name: "Value".into(),
+            m: Model::default(),
+            initial: None,
+            default: None,
+        }
+    }
+    pub fn value(&self) -> f64 {
+        self.0.m.borrow().value
+    }
+    pub fn is_editing(&self) -> bool {
+        self.0.m.borrow().editing
+    }
+    pub fn on_value_changed(&self, f: impl Fn(f64) + 'static) {
+        self.0.changed.borrow_mut().push(Rc::new(f))
+    }
+    pub fn on_validation_error(&self, f: impl Fn(String) + 'static) {
+        self.0.error.borrow_mut().push(Rc::new(f))
+    }
+    pub fn set_value(&self, v: f64) -> Result {
+        self.set_value_notify(v, false)
+    }
+    pub fn set_value_notify(&self, v: f64, notify: bool) -> Result {
+        let fire = self.0.m.borrow_mut().update(v, notify)?;
+        self.sync(fire);
+        Ok(())
+    }
+    pub fn reset(&self) {
+        let v = self.0.m.borrow().reset;
+        let _ = self.set_value(v);
+    }
+    fn configure(&self, f: impl FnOnce(&mut Model)) -> Result {
+        let mut m = self.0.m.borrow().clone();
+        f(&mut m);
+        m.configure()?;
+        let ticks = m.ticks;
+        *self.0.m.borrow_mut() = m;
+        self.0.slider.set_range(0, ticks);
+        self.sync(false);
+        Ok(())
+    }
+    pub fn set_range(&self, min: f64, max: f64) -> Result {
+        self.configure(|m| {
+            m.min = min;
+            m.max = max
+        })
+    }
+    pub fn set_resolution(&self, r: f64) -> Result {
+        self.configure(|m| m.resolution = r)
+    }
+    pub fn set_unit(&self, u: &str) -> Result {
+        self.configure(|m| m.unit = u.into())
+    }
+    pub fn set_step(&self, s: f64) -> Result {
+        self.configure(|m| m.step = s)
+    }
+    pub fn set_page_step(&self, s: f64) -> Result {
+        self.configure(|m| m.page = s)
+    }
+    fn sync(&self, fire: bool) {
+        let m = self.0.m.borrow().clone();
+        self.0.slider.set_value(m.position());
+        self.0.slider.set_accessibility_value(&m.display());
+        self.0
+            .slider
+            .set_accessibility_description("Press Enter to type an exact value");
+        if fire {
+            let callbacks = self.0.changed.borrow().clone();
+            for f in callbacks {
+                f(m.value)
+            }
+        }
+    }
+    pub fn begin_edit(&self) {
+        let draft = self.0.m.borrow_mut().begin();
+        if let Some(s) = draft {
+            self.0.blur.set(false);
+            self.0.edit.change_value(&s);
+            self.0.edit.show(true);
+            self.0.edit.set_focus();
+            self.0.slider.show(false);
+            self.0.panel.layout();
+            self.0.edit.select_all();
+        }
+    }
+    pub fn commit_edit(&self) {
+        self.finish(true, true)
+    }
+    pub fn cancel_edit(&self) {
+        self.finish(false, true)
+    }
+    fn finish(&self, apply: bool, focus: bool) {
+        if !self.is_editing() {
+            return;
+        }
+        self.0.blur.set(false);
+        let text = apply.then(|| self.0.edit.get_value());
+        let result = self.0.m.borrow_mut().finish(text.as_deref());
+        self.sync(false);
+        let error = result.err().map(|reason| {
+            let m = self.0.m.borrow();
+            format!(
+                "{reason}. Allowed range is {} to {} {}.",
+                m.min, m.max, m.unit
+            )
+        });
+        if let Some(s) = &error {
+            self.0.slider.set_accessibility_description(s)
+        }
+        self.0.slider.show(true);
+        if focus {
+            self.0.slider.set_focus()
+        }
+        self.0.edit.show(false);
+        self.0.panel.layout();
+        if let Some(s) = error {
+            let callbacks = self.0.error.borrow().clone();
+            for f in callbacks {
+                f(s.clone())
+            }
+        } else if result == Ok(true) {
+            self.sync(true)
+        }
+    }
+    fn bind(&self) {
+        let x = self.clone();
+        self.0.slider.on_key_down(move |e| x.key(e, false));
+        let x = self.clone();
+        self.0.edit.on_key_down(move |e| x.key(e, true));
+        let x = self.clone();
+        self.0.slider.on_slider(move |_| {
+            let pos = x.0.slider.value();
+            let m = x.0.m.borrow();
+            if pos == m.position() {
+                return;
+            }
+            let v = m.at(pos);
+            drop(m);
+            let _ = x.set_value_notify(v, true);
+        });
+        let x = self.clone();
+        self.0.slider.on_char_hook(move |e| x.key(e, false));
+        let x = self.clone();
+        self.0.edit.on_char_hook(move |e| x.key(e, true));
+        let x = self.clone();
+        self.0.edit.on_kill_focus(move |e| {
+            x.0.blur.set(x.is_editing());
+            e.skip(true)
+        });
+        // Let native Tab navigation finish before hiding its origin.
+        let x = self.clone();
+        self.0.panel.on_idle(move |e| {
+            if x.0.blur.replace(false) && x.is_valid() && !x.0.edit.has_focus() {
+                x.finish(false, false)
+            }
+            e.skip(true)
+        });
+    }
+    fn key(&self, e: WindowEventData, editing: bool) {
+        e.skip(true);
+        let WindowEventData::Keyboard(k) = &e else {
+            return;
+        };
+        if k.control_down() || k.alt_down() || k.meta_down() || k.shift_down() {
+            return;
+        }
+        let code = k.get_key_code().unwrap_or_default();
+
+        if matches!(code, WXK_RETURN | WXK_NUMPAD_ENTER) {
+            e.skip(false);
+            if editing {
+                self.commit_edit()
+            } else {
+                self.begin_edit()
+            }
+            return;
+        }
+        if editing {
+            if code == WXK_ESCAPE {
+                e.skip(false);
+                self.cancel_edit()
+            }
+            return;
+        }
+        let mut m = self.0.m.borrow_mut();
+        let delta = match code {
+            WXK_UP | WXK_RIGHT | WXK_NUMPAD_UP | WXK_NUMPAD_RIGHT => m.step,
+            WXK_DOWN | WXK_LEFT | WXK_NUMPAD_DOWN | WXK_NUMPAD_LEFT => -m.step,
+            WXK_PAGEUP | WXK_NUMPAD_PAGEUP => m.page,
+            WXK_PAGEDOWN | WXK_NUMPAD_PAGEDOWN => -m.page,
+            WXK_HOME | WXK_NUMPAD_HOME => f64::NEG_INFINITY,
+            WXK_END | WXK_NUMPAD_END => f64::INFINITY,
+            _ => return,
+        };
+        e.skip(false);
+        let fire = m.adjust(delta);
+        drop(m);
+        self.sync(fire)
+    }
+}

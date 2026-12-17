@@ -9,3 +9,6 @@ description = "Native wxDragon slider with exact decimal entry and linear or log
 [dependencies]
 wxdragon.workspace = true
 
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = '3'
