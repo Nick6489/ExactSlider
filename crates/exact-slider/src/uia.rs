@@ -1,4 +1,6 @@
-//! HWND-level UI Automation for the native trackbar. wxDragon handles MSAA.
+//! Windows exposes one slider on a focusable wx host. The child trackbar
+//! retains native drawing and mouse input. Some clients read TBM_GETPOS on
+//! a focused trackbar and normalize it even when MSAA and UIA supply units.
 //! COM callers only see snapshots. wx handles and callbacks stay on the UI thread.
 use super::{ExactSlider, Inner, Model};
 use std::{
@@ -92,6 +94,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
         Ok(match id {
             UIA_ControlTypePropertyId => UIA_SliderControlTypeId.0.into(),
             UIA_NamePropertyId => name.as_str().into(),
+            UIA_IsKeyboardFocusablePropertyId => true.into(),
             UIA_ValueValuePropertyId => m.display().as_str().into(),
             UIA_RangeValueValuePropertyId => m.value.into(),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
@@ -148,14 +151,49 @@ struct Binding {
     provider: ComObject<Provider>,
     owner: Weak<Inner>,
     annotations: Option<IAccPropServices>,
+    track: HWND,
 }
 thread_local! {static BINDINGS:RefCell<HashMap<usize,Binding>>=RefCell::default();}
 fn lookup(hwnd: usize) -> Option<Binding> {
     BINDINGS.with_borrow(|all| all.get(&hwnd).cloned())
 }
 
+pub(super) fn compose(face: wxdragon::prelude::Panel, slider: wxdragon::prelude::Slider) {
+    use wxdragon::{
+        accessible::{AccRole, AccState},
+        prelude::*,
+    };
+    slider.set_can_focus(false);
+    slider.disable_focus_from_keyboard();
+    slider.set_accessibility_state(AccState::INVISIBLE);
+    face.set_can_focus(true);
+    face.enable_focus_from_keyboard();
+    face.set_accessibility_role(AccRole::Slider);
+    let size = slider.get_best_size();
+    let pad = face.from_dip(Size::new(2, 2)).width.max(1);
+    face.set_min_size(Size::new(size.width + 2 * pad, size.height + 2 * pad));
+    let background = face.get_background_color();
+    slider.set_background_color(background);
+    face.on_set_focus(move |e| {
+        face.set_background_color(SystemSettings::get_colour(SystemColour::Highlight));
+        face.refresh(true, None);
+        e.skip(true)
+    });
+    face.on_kill_focus(move |e| {
+        face.set_background_color(background);
+        face.refresh(true, None);
+        e.skip(true)
+    });
+    let s = BoxSizer::builder(Orientation::Vertical).build();
+    s.add(&slider, 1, SizerFlag::Expand | SizerFlag::All, pad);
+    face.set_sizer(s, true);
+    slider.on_set_focus(move |e| {
+        face.set_focus();
+        e.skip(true)
+    });
+}
 pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
-    let hwnd = HWND(x.0.slider.get_handle());
+    let hwnd = HWND(x.0.slider_host.get_handle());
     let key = hwnd.0 as usize;
     let message = unsafe {
         RegisterWindowMessageW(w!(
@@ -180,9 +218,26 @@ pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
                 provider,
                 owner: Rc::downgrade(&x.0),
                 annotations,
+                track: HWND(x.0.slider.get_handle()),
             },
         );
     });
+    if let Some(svc) = lookup(key).and_then(|b| b.annotations) {
+        for prop in [
+            IsControlElement_Property_GUID,
+            IsContentElement_Property_GUID,
+        ] {
+            let _ = unsafe {
+                svc.SetHwndProp(
+                    HWND(x.0.slider.get_handle()),
+                    OBJID_CLIENT.0 as u32,
+                    CHILDID_SELF,
+                    prop,
+                    &false.into(),
+                )
+            };
+        }
+    }
     let initial = x.0.m.borrow().clone();
     annotate(x, &initial);
     Ok(())
@@ -192,10 +247,11 @@ pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
 // normalizes every position to 0..100. Map only the active tick to keep
 // storage bounded even for fine logarithmic ranges.
 pub(super) fn annotate(x: &ExactSlider, m: &Model) {
-    let hwnd = HWND(x.0.slider.get_handle());
+    let hwnd = HWND(x.0.slider_host.get_handle());
     let Some(service) = lookup(hwnd.0 as usize).and_then(|b| b.annotations) else {
         return;
     };
+    let hwnd = HWND(x.0.slider.get_handle());
     let value = m.display();
     // The delimiter must be absent from the label, including the unit.
     let Some(d) = (33..=0xffff)
@@ -217,7 +273,7 @@ pub(super) fn annotate(x: &ExactSlider, m: &Model) {
 }
 
 pub(super) fn refresh(x: &ExactSlider, name: Option<&str>, m: &Model) {
-    let Some(b) = lookup(x.0.slider.get_handle() as usize) else {
+    let Some(b) = lookup(x.0.slider_host.get_handle() as usize) else {
         return;
     };
     let (previous_name, old) = {
@@ -230,6 +286,16 @@ pub(super) fn refresh(x: &ExactSlider, name: Option<&str>, m: &Model) {
         let previous = name.map(|s| std::mem::replace(label, s.into()));
         (previous, std::mem::replace(model, m.clone()))
     };
+    if old.value != m.value {
+        unsafe {
+            NotifyWinEvent(
+                EVENT_OBJECT_VALUECHANGE,
+                HWND(x.0.slider_host.get_handle()),
+                OBJID_CLIENT.0,
+                0,
+            );
+        }
+    }
     if !unsafe { UiaClientsAreListening() }.as_bool() {
         return;
     }
@@ -272,6 +338,18 @@ unsafe extern "system" fn subclass(
     key: usize,
     _: usize,
 ) -> LRESULT {
+    if msg == WM_GETDLGCODE {
+        let base = unsafe { DefSubclassProc(hwnd, msg, w, l) };
+        return LRESULT(
+            base.0
+                | DLGC_WANTARROWS as isize
+                | if w.0 == 13 {
+                    DLGC_WANTALLKEYS as isize
+                } else {
+                    0
+                },
+        );
+    }
     if msg == WM_NCDESTROY {
         unsafe {
             let _ = RemoveWindowSubclass(hwnd, Some(subclass), key);
@@ -281,10 +359,14 @@ unsafe extern "system" fn subclass(
             if let Some(service) = b.annotations {
                 unsafe {
                     let _ = service.ClearHwndProps(
-                        hwnd,
+                        b.track,
                         OBJID_CLIENT.0 as u32,
                         CHILDID_SELF,
-                        &[PROPID_ACC_VALUEMAP],
+                        &[
+                            PROPID_ACC_VALUEMAP,
+                            IsControlElement_Property_GUID,
+                            IsContentElement_Property_GUID,
+                        ],
                     );
                 }
             }
@@ -316,7 +398,9 @@ unsafe extern "system" fn subclass(
             return LRESULT(0);
         };
         let x = ExactSlider(owner);
-        if !x.is_enabled() || !x.0.slider.is_shown() || !unsafe { IsWindowVisible(hwnd) }.as_bool()
+        if !x.is_enabled()
+            || !x.0.slider_host.is_shown()
+            || !unsafe { IsWindowVisible(hwnd) }.as_bool()
         {
             return LRESULT(2);
         }

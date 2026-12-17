@@ -21,14 +21,19 @@ try {
     $p.Refresh()
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
     $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
-    $sliders = @($els | Where-Object { $_.Current.ClassName -eq 'msctls_trackbar32' })
+    $sliders = @($els | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Slider })
+    $tracks = @($els | Where-Object { $_.Current.ClassName -eq 'msctls_trackbar32' })
+    if ($sliders.Count -ne $tracks.Count) { throw "Duplicate or missing slider" }
+    $trackIndex = 0
     foreach ($s in $sliders) {
+        $track=$tracks[$trackIndex++]
+        if ($track.Current.IsKeyboardFocusable -or !$s.Current.IsKeyboardFocusable) { throw "Incorrect keyboard focus target" }
         $g = [Guid]'618736e0-3c3d-11cf-810c-00aa00389b71'
         $obj = $null
         [void][SliderProbe]::AccessibleObjectFromWindow($s.Current.NativeWindowHandle,4294967292,[ref]$g,[ref]$obj)
         # Ask OLEACC for the stock proxy directly, bypassing wxAccessible.
         $std = $null
-        $hr = [SliderProbe]::CreateStdAccessibleObject($s.Current.NativeWindowHandle,-4,[ref]$g,[ref]$std)
+        $hr = [SliderProbe]::CreateStdAccessibleObject($track.Current.NativeWindowHandle,-4,[ref]$g,[ref]$std)
         if ($hr -ne 0) { throw "Cannot create standard MSAA proxy. HRESULT $hr" }
         $v = $s.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $r = $s.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)

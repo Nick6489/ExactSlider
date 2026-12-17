@@ -65,13 +65,33 @@ impl Builder<'_> {
         }
         let panel = Panel::builder(self.parent).build();
         let label = StaticText::builder(&panel).with_label(&self.name).build();
-        let slider = Slider::builder(&panel)
+        #[cfg(windows)]
+        let slider_host = Panel::builder(&panel).build();
+        #[cfg(not(windows))]
+        let parent = panel;
+        #[cfg(windows)]
+        let parent = slider_host;
+        let slider = Slider::builder(&parent)
             .with_max_value(m.ticks)
             .with_value(m.position())
             .build();
-        let edit = TextCtrl::builder(&panel).build();
+        #[cfg(windows)]
+        {
+            uia::compose(slider_host, slider);
+            panel.on_set_focus(move |e| {
+                if slider_host.is_shown() {
+                    slider_host.set_focus()
+                }
+                e.skip(true)
+            });
+        }
+        #[cfg(not(windows))]
+        let slider_host = slider;
+        let edit = TextCtrl::builder(&panel)
+            .with_style(TextCtrlStyle::ProcessEnter)
+            .build();
         edit.show(false);
-        let size = slider.get_best_size();
+        let size = slider_host.get_best_size();
         let other = edit.get_best_size();
         panel.set_min_size(Size::new(
             size.width.max(other.width),
@@ -79,13 +99,14 @@ impl Builder<'_> {
         ));
         let layout = BoxSizer::builder(Orientation::Vertical).build();
         layout.add(&label, 0, SizerFlag::Expand, 0);
-        layout.add(&slider, 1, SizerFlag::Expand, 0);
+        layout.add(&slider_host, 1, SizerFlag::Expand, 0);
         layout.add(&edit, 1, SizerFlag::Expand, 0);
         panel.set_sizer(layout, true);
         let x = ExactSlider(Rc::new(Inner {
             panel,
             label,
             slider,
+            slider_host,
             edit,
             m: RefCell::new(self.m),
             blur: Cell::default(),
@@ -105,6 +126,10 @@ struct Inner {
     panel: Panel,
     label: StaticText,
     slider: Slider,
+    #[cfg(windows)]
+    slider_host: Panel,
+    #[cfg(not(windows))]
+    slider_host: Slider,
     edit: TextCtrl,
     m: RefCell<Model>,
     blur: Cell<bool>,
@@ -122,7 +147,7 @@ impl WxWidget for ExactSlider {
         self.0.panel.is_valid()
     }
     fn has_focus(&self) -> bool {
-        self.0.slider.has_focus() || self.0.edit.has_focus()
+        self.0.slider_host.has_focus() || self.0.edit.has_focus()
     }
     fn enable(&self, enabled: bool) {
         if !enabled {
@@ -140,7 +165,7 @@ impl WxWidget for ExactSlider {
         if self.is_editing() {
             self.0.edit.set_focus()
         } else {
-            self.0.slider.set_focus()
+            self.0.slider_host.set_focus()
         }
     }
     fn set_name(&self, name: &str) {
@@ -150,7 +175,7 @@ impl WxWidget for ExactSlider {
             let model = self.0.m.borrow().clone();
             uia::refresh(self, Some(name), &model);
         }
-        for w in [&self.0.slider as &dyn WxWidget, &self.0.edit] {
+        for w in [&self.0.slider_host as &dyn WxWidget, &self.0.edit] {
             w.set_name(name);
             w.set_accessibility_label(name)
         }
@@ -230,14 +255,14 @@ impl ExactSlider {
     fn sync(&self, fire: bool) {
         let m = self.0.m.borrow().clone();
         // Publish the engineering value before a native position change can notify AT.
-        self.0.slider.set_accessibility_value(&m.display());
+        self.0.slider_host.set_accessibility_value(&m.display());
         #[cfg(windows)]
         uia::annotate(self, &m);
         self.0.slider.set_value(m.position());
         #[cfg(windows)]
         uia::refresh(self, None, &m);
         self.0
-            .slider
+            .slider_host
             .set_accessibility_description("Press Enter to type an exact value");
         if fire {
             self.notify(m.value)
@@ -253,7 +278,7 @@ impl ExactSlider {
             self.0.edit.change_value(&s);
             self.0.edit.show(true);
             self.0.edit.set_focus();
-            self.0.slider.show(false);
+            self.0.slider_host.show(false);
             self.0.panel.layout();
             self.0.edit.select_all();
         }
@@ -280,11 +305,11 @@ impl ExactSlider {
             )
         });
         if let Some(s) = &error {
-            self.0.slider.set_accessibility_description(s)
+            self.0.slider_host.set_accessibility_description(s)
         }
-        self.0.slider.show(true);
+        self.0.slider_host.show(true);
         if focus {
-            self.0.slider.set_focus()
+            self.0.slider_host.set_focus()
         }
         self.0.edit.show(false);
         self.0.panel.layout();
@@ -299,7 +324,7 @@ impl ExactSlider {
     }
     fn bind(&self) {
         let x = self.clone();
-        self.0.slider.on_key_down(move |e| x.key(e, false));
+        self.0.slider_host.on_key_down(move |e| x.key(e, false));
         let x = self.clone();
         self.0.edit.on_key_down(move |e| x.key(e, true));
         let x = self.clone();
@@ -314,7 +339,7 @@ impl ExactSlider {
             let _ = x.set_value_notify(v, true);
         });
         let x = self.clone();
-        self.0.slider.on_char_hook(move |e| x.key(e, false));
+        self.0.slider_host.on_char_hook(move |e| x.key(e, false));
         let x = self.clone();
         self.0.edit.on_char_hook(move |e| x.key(e, true));
         let x = self.clone();
