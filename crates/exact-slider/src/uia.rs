@@ -364,19 +364,56 @@ pub(super) fn annotate(x: &ExactSlider, m: &Model) {
 }
 
 pub(super) fn refresh(x: &ExactSlider, name: Option<&str>, m: &Model) {
-    let Some(b) = lookup(x.0.slider_host.get_handle() as usize) else {
-        return;
-    };
+    if let Some(p) = publish(x, name, m) {
+        p.announce(x, name, m)
+    }
+}
+
+/// The provider state replaced by [`publish`], kept to announce the change.
+pub(super) struct Published {
+    b: Binding,
+    previous_name: Option<String>,
+    old: Model,
+}
+
+/// Make every value source current without raising events. Call this before
+/// moving the native trackbar: its own value-change WinEvent can reach an
+/// in-context hook synchronously, and a reader that queries the focused
+/// slider at that moment must not receive the previous value.
+pub(super) fn publish(x: &ExactSlider, name: Option<&str>, m: &Model) -> Option<Published> {
+    let b = lookup(x.0.slider_host.get_handle() as usize)?;
     let (previous_name, old) = {
-        let Ok(mut state) = b.provider.state.write() else {
-            return;
-        };
-        let Some((label, model)) = state.as_mut() else {
-            return;
-        };
+        let mut state = b.provider.state.write().ok()?;
+        let (label, model) = state.as_mut()?;
         let previous = name.map(|s| std::mem::replace(label, s.into()));
         (previous, std::mem::replace(model, m.clone()))
     };
+    Some(Published {
+        b,
+        previous_name,
+        old,
+    })
+}
+
+impl Published {
+    pub(super) fn announce(self, x: &ExactSlider, name: Option<&str>, m: &Model) {
+        let Published {
+            b,
+            previous_name,
+            old,
+        } = self;
+        announce(x, &b, previous_name, &old, name, m)
+    }
+}
+
+fn announce(
+    x: &ExactSlider,
+    b: &Binding,
+    previous_name: Option<String>,
+    old: &Model,
+    name: Option<&str>,
+    m: &Model,
+) {
     if old.value != m.value {
         if let Some(timer) = &b.hint_timer {
             timer.stop();

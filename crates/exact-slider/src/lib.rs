@@ -284,13 +284,19 @@ impl ExactSlider {
     }
     fn sync(&self, fire: bool) {
         let m = self.0.m.borrow().clone();
-        // Publish the engineering value before a native position change can notify AT.
+        // Publish the engineering value to MSAA, the trackbar value map and
+        // UIA before a native position change can notify AT. Otherwise a
+        // reader reacting to the trackbar's own event reads the old value.
         self.0.slider_host.set_accessibility_value(&m.display());
         #[cfg(windows)]
         uia::annotate(self, &m);
+        #[cfg(windows)]
+        let published = uia::publish(self, None, &m);
         self.0.slider.set_value(m.position());
         #[cfg(windows)]
-        uia::refresh(self, None, &m);
+        if let Some(p) = published {
+            p.announce(self, None, &m)
+        }
         // Clear any old validation error without reintroducing an automatic
         // focus description when the window already manages the hint.
         self.0
