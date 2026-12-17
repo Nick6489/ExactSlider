@@ -1,0 +1,20 @@
+[package]
+name = "exact-eq"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "ExactEQ"
+path = "src/main.rs"
+
+[dependencies]
+wxdragon.workspace = true
+exact-slider = { path = "../exact-slider", version = "0.1" }
+cpal = "0.18.2"
+hound = "3.5.1"
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"

@@ -1,0 +1,11 @@
+[package]
+name = "exact-slider"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Native wxDragon slider with exact decimal entry and linear or logarithmic mapping"
+
+[dependencies]
+wxdragon.workspace = true
+
