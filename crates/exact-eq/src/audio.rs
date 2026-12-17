@@ -152,3 +152,43 @@ fn stream<T: SizedSample + FromSample<f32>>(
     stream.play()?;
     Ok(stream)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wav_loop_and_downmix() {
+        for format in [hound::SampleFormat::Float, hound::SampleFormat::Int] {
+            let path = std::env::temp_dir()
+                .join(format!("exact-eq-{}-{format:?}.wav", std::process::id()));
+            let mut file = hound::WavWriter::create(
+                &path,
+                hound::WavSpec {
+                    channels: 2,
+                    sample_rate: 24000,
+                    bits_per_sample: if format == hound::SampleFormat::Float {
+                        32
+                    } else {
+                        16
+                    },
+                    sample_format: format,
+                },
+            )
+            .unwrap();
+            for x in [0.5_f32, 0., -0.5, 0.] {
+                if format == hound::SampleFormat::Float {
+                    file.write_sample(x).unwrap()
+                } else {
+                    file.write_sample((x * 32768.) as i16).unwrap()
+                }
+            }
+            file.finalize().unwrap();
+            let wave = Wave::read(path.to_str().unwrap()).unwrap();
+            std::fs::remove_file(path).unwrap();
+            let mut pos = 0.;
+            for expected in [0.25, 0., -0.25, 0., 0.25] {
+                assert_eq!(wave.next(&mut pos, 48000.), expected)
+            }
+        }
+    }
+}

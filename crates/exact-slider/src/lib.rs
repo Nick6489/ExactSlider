@@ -50,6 +50,7 @@ impl Builder<'_> {
         self.default = Some(v);
         self
     }
+    /// Validate all parameters before creating the native children.
     pub fn build(mut self) -> Result<ExactSlider> {
         let m = &mut self.m;
         m.configure()?;
@@ -116,6 +117,21 @@ impl WxWidget for ExactSlider {
     fn is_valid(&self) -> bool {
         self.0.panel.is_valid()
     }
+    fn has_focus(&self) -> bool {
+        self.0.slider.has_focus() || self.0.edit.has_focus()
+    }
+    fn enable(&self, enabled: bool) {
+        if !enabled {
+            self.finish(false, false)
+        }
+        self.0.panel.enable(enabled)
+    }
+    fn show(&self, shown: bool) {
+        if !shown {
+            self.finish(false, false)
+        }
+        self.0.panel.show(shown)
+    }
     fn set_focus(&self) {
         if self.is_editing() {
             self.0.edit.set_focus()
@@ -156,6 +172,8 @@ impl ExactSlider {
     pub fn set_value(&self, v: f64) -> Result {
         self.set_value_notify(v, false)
     }
+    /// Notify listeners only if requested and the snapped value changes.
+    /// An active text draft is left intact.
     pub fn set_value_notify(&self, v: f64, notify: bool) -> Result {
         let fire = self.0.m.borrow_mut().update(v, notify)?;
         self.sync(fire);
@@ -175,6 +193,7 @@ impl ExactSlider {
         self.sync(false);
         Ok(())
     }
+    /// Atomically replace the range, clamping the current and reset values.
     pub fn set_range(&self, min: f64, max: f64) -> Result {
         self.configure(|m| {
             m.min = min;
@@ -201,8 +220,9 @@ impl ExactSlider {
     }
     fn sync(&self, fire: bool) {
         let m = self.0.m.borrow().clone();
-        self.0.slider.set_value(m.position());
+        // Publish the engineering value before a native position change can notify AT.
         self.0.slider.set_accessibility_value(&m.display());
+        self.0.slider.set_value(m.position());
         self.0
             .slider
             .set_accessibility_description("Press Enter to type an exact value");
