@@ -1,0 +1,112 @@
+#![cfg(windows)]
+//! Interactive regression test. Run with the release basic example built.
+use std::{process::Command, sync::mpsc, thread::sleep, time::Duration};
+use windows::Win32::{
+    Foundation::*,
+    System::Com::*,
+    UI::{Accessibility::*, WindowsAndMessaging::*},
+};
+use windows_core::{BSTR, Ref, Result, implement, w};
+
+#[implement(IUIAutomationNotificationEventHandler)]
+struct Listener(mpsc::Sender<String>);
+
+impl IUIAutomationNotificationEventHandler_Impl for Listener_Impl {
+    fn HandleNotificationEvent(
+        &self,
+        _: Ref<IUIAutomationElement>,
+        _: NotificationKind,
+        _: NotificationProcessing,
+        text: &BSTR,
+        id: &BSTR,
+    ) -> Result<()> {
+        if id == "ExactSlider.ExactEntryHint" {
+            let _ = self.0.send(text.to_string());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "Needs an interactive desktop and target/release/examples/basic.exe"]
+fn announces_once_after_pausing() {
+    let exe = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/release/examples/basic.exe");
+    let mut app = Command::new(exe).spawn().unwrap();
+    let result = std::panic::catch_unwind(|| unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let automation: IUIAutomation5 =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+        let hwnd = (0..100)
+            .find_map(|_| {
+                sleep(Duration::from_millis(30));
+                let h = FindWindowW(None, w!("ExactSlider")).ok()?;
+                let mut pid = 0;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                (pid == app.id() && IsWindowVisible(h).as_bool()).then_some(h)
+            })
+            .expect("Example window not found");
+        let root = automation.ElementFromHandle(hwnd).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let handler: IUIAutomationNotificationEventHandler = Listener(tx).into();
+        automation
+            .AddNotificationEventHandler(&root, TreeScope_Subtree, None, &handler)
+            .unwrap();
+        let _ = SetForegroundWindow(hwnd);
+        let tab = || {
+            sleep(Duration::from_millis(250));
+            let focused = automation.GetFocusedElement().unwrap();
+            assert_eq!(
+                focused.CurrentProcessId().unwrap() as u32,
+                app.id(),
+                "Test window lost focus"
+            );
+            let target = focused.CurrentNativeWindowHandle().unwrap();
+            PostMessageW(Some(target), WM_KEYDOWN, WPARAM(9), LPARAM(0xf0001)).unwrap();
+            PostMessageW(
+                Some(target),
+                WM_KEYUP,
+                WPARAM(9),
+                LPARAM(0xc00f0001u32 as isize),
+            )
+            .unwrap();
+        };
+        tab();
+        tab();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(1200)).is_err(),
+            "Hint from an abandoned slider"
+        );
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+            "Press Enter to type an exact value."
+        );
+        tab();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(2)).is_err(),
+            "Repeated hint"
+        );
+        automation
+            .RemoveNotificationEventHandler(&root, &handler)
+            .unwrap();
+        PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+        drop(root);
+        drop(handler);
+        drop(automation);
+        CoUninitialize();
+    });
+    for _ in 0..30 {
+        if app.try_wait().unwrap().is_some() {
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    if app.try_wait().unwrap().is_none() {
+        let _ = app.kill();
+    }
+    let status = app.wait().unwrap();
+    if let Err(e) = result {
+        std::panic::resume_unwind(e)
+    }
+    assert!(status.success());
+}

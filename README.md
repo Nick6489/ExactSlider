@@ -75,7 +75,9 @@ wxDragon 0.9.25 receives stable accessibility labels, descriptions and formatted
 - On macOS wxDragon sends the value to the native accessibility view. Verify the spoken result with VoiceOver.
 - GTK's wxDragon setters for accessible names, values and descriptions currently do nothing. Adjacent labels and the status field help, but Orca may expose native ticks and may lack the intended association.
 
-Why a separate Windows focus target? NVDA spoke the engineering values with the original native trackbar. JAWS still announced percentages even after UIA and the standard OLEACC proxy both returned formatted values. With JAWS running, the focused trackbar received direct position and range queries. The midpoint of the gain range is 0 dB, which those numbers can express as 50%. The new focus target has no native trackbar position API. The child keeps its OLEACC value map for clients that query it directly. Repeat the JAWS and NVDA listening checks after changes. A reusable upstream wxDragon slider host and GTK label and formatted range value support would simplify this implementation.
+On Windows, the hint “Press Enter to type an exact value.” is available through MSAA Description and UIA HelpText. After 1.5 seconds of uninterrupted focus, the slider also sends a [Windows accessibility notification](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisenotificationevent) once per window. Moving focus or changing the value cancels the pending hint. Opening the editor suppresses further hints for that window. Screen readers decide how to present notifications and may also read the description. Use `.with_entry_hint_notification(false)` to disable the additional notification for a slider. The notification API requires Windows 10 version 1709 or later.
+
+Why a separate Windows focus target? NVDA spoke the engineering values with the original native trackbar. JAWS still announced percentages even after UIA and the standard OLEACC proxy both returned formatted values. With JAWS running, the focused trackbar received direct position and range queries. The midpoint of the gain range is 0 dB, which those numbers can express as 50%. The new focus target has no native trackbar position API. A JAWS user confirmed that this restored engineering values. The child keeps its OLEACC value map for clients that query it directly. Repeat the JAWS and NVDA listening checks after changes. A reusable upstream wxDragon slider host and GTK label and formatted range value support would simplify this implementation.
 
 ## Build and run
 
@@ -122,6 +124,8 @@ After the release build, run each command in a fresh PowerShell process on an in
 pwsh -File tests/windows-accessibility.ps1
 pwsh -File tests/windows-accessibility.ps1 target/release/ExactEQ.exe
 ```
+
+For the interactive hint test, close any existing basic example, then run `cargo test -p exact-slider --test windows_hint -- --ignored`. Leave the test window in the foreground. The test checks that a UIA listener receives one notification after a pause, with none during quick navigation or on the next slider. To check speech, start a fresh instance with JAWS or NVDA, focus a slider, pause for two seconds, and listen for the hint after the value.
 
 The probe compares wxDragon MSAA, the standard OLEACC trackbar proxy and UI Automation. It writes text and numeric gain, verifies a 0.001 dB change and checks both UIA change events. For a listening check focus Gain, enter -6.125, press Enter and then Right. Listen for -6.125 dB followed by -5.625 dB. Check for percentage speech and duplicate announcements.
 

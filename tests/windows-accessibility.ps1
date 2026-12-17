@@ -38,6 +38,8 @@ try {
         $v = $s.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $r = $s.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
         "$($s.Current.Name) $($s.Current.ControlType.ProgrammaticName) UIA $($v.Current.Value) numeric $($r.Current.Value) MSAA $($obj.accName(0)) $($obj.accValue(0)) OLEACC $($std.accValue(0))"
+        $hint = "Press Enter to type an exact value."
+        if ($s.Current.HelpText -ne $hint -or $obj.accDescription(0) -ne $hint) { throw "Missing exact-entry hint" }
         if ($std.accValue(0) -ne $v.Current.Value) { throw "Stock trackbar proxy value mismatch" }
         if ($s.Current.ControlType -ne [System.Windows.Automation.ControlType]::Slider) { throw "Incorrect UIA role" }
         if ($s.Current.Name -eq "Sine frequency" -and $s.Current.IsEnabled) { throw "Inactive sine frequency reported enabled" }

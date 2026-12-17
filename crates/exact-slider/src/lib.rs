@@ -10,10 +10,13 @@ use std::{
 };
 use wxdragon::{keycode::*, prelude::*};
 
+const ENTRY_HINT: &str = "Press Enter to type an exact value.";
+
 pub struct Builder<'a> {
     parent: &'a dyn WxWidget,
     name: String,
     m: Model,
+    notify_hint: bool,
     initial: Option<f64>,
     default: Option<f64>,
 }
@@ -33,6 +36,12 @@ impl Builder<'_> {
     option!(with_precision, precision, usize);
     pub fn with_unit(mut self, v: &str) -> Self {
         self.m.unit = v.into();
+        self
+    }
+    /// On Windows, send a one-time UIA notification after a pause on a slider.
+    /// Enabled by default. Disabling it leaves the accessible help text intact.
+    pub fn with_entry_hint_notification(mut self, enabled: bool) -> Self {
+        self.notify_hint = enabled;
         self
     }
     pub fn with_name(mut self, v: &str) -> Self {
@@ -116,7 +125,7 @@ impl Builder<'_> {
         x.set_name(&self.name);
         x.sync(false);
         #[cfg(windows)]
-        uia::install(&x, &self.name)?;
+        uia::install(&x, &self.name, self.notify_hint)?;
         x.bind();
         Ok(x)
     }
@@ -187,6 +196,7 @@ impl ExactSlider {
             parent,
             name: "Value".into(),
             m: Model::default(),
+            notify_hint: true,
             initial: None,
             default: None,
         }
@@ -261,9 +271,7 @@ impl ExactSlider {
         self.0.slider.set_value(m.position());
         #[cfg(windows)]
         uia::refresh(self, None, &m);
-        self.0
-            .slider_host
-            .set_accessibility_description("Press Enter to type an exact value");
+        self.0.slider_host.set_accessibility_description(ENTRY_HINT);
         if fire {
             self.notify(m.value)
         }
@@ -274,6 +282,8 @@ impl ExactSlider {
         }
         let draft = self.0.m.borrow_mut().begin();
         if let Some(s) = draft {
+            #[cfg(windows)]
+            uia::entry_used(self);
             self.0.blur.set(false);
             self.0.edit.change_value(&s);
             self.0.edit.show(true);

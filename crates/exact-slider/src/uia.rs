@@ -4,7 +4,7 @@
 //! COM callers only see snapshots. wx handles and callbacks stay on the UI thread.
 use super::{ExactSlider, Inner, Model};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     rc::{Rc, Weak},
     sync::RwLock,
@@ -25,7 +25,7 @@ use windows_core::{
     BOOL, BSTR, ComObject, Error, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, Result,
     implement, w,
 };
-use wxdragon::prelude::WxWidget;
+use wxdragon::prelude::{Panel, Timer, WindowEvents, WxWidget};
 
 #[implement(IRawElementProviderSimple, IValueProvider, IRangeValueProvider)]
 struct Provider {
@@ -94,6 +94,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
         Ok(match id {
             UIA_ControlTypePropertyId => UIA_SliderControlTypeId.0.into(),
             UIA_NamePropertyId => name.as_str().into(),
+            UIA_HelpTextPropertyId => super::ENTRY_HINT.into(),
             UIA_IsKeyboardFocusablePropertyId => true.into(),
             UIA_ValueValuePropertyId => m.display().as_str().into(),
             UIA_RangeValueValuePropertyId => m.value.into(),
@@ -152,6 +153,9 @@ struct Binding {
     owner: Weak<Inner>,
     annotations: Option<IAccPropServices>,
     track: HWND,
+    root: HWND,
+    hint_used: Rc<Cell<bool>>,
+    hint_timer: Option<Rc<Timer<Panel>>>,
 }
 thread_local! {static BINDINGS:RefCell<HashMap<usize,Binding>>=RefCell::default();}
 fn lookup(hwnd: usize) -> Option<Binding> {
@@ -192,7 +196,64 @@ pub(super) fn compose(face: wxdragon::prelude::Panel, slider: wxdragon::prelude:
         e.skip(true)
     });
 }
-pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
+// A shared flag prevents a tutorial on every Tab. The flag dies with the
+// last slider in this window. No native handles are kept in a global cache.
+pub(super) fn entry_used(x: &ExactSlider) {
+    if let Some(b) = lookup(x.0.slider_host.get_handle() as usize) {
+        b.hint_used.set(true);
+    }
+}
+
+fn hint_timer(face: Panel, key: usize, used: Rc<Cell<bool>>) -> Rc<Timer<Panel>> {
+    let timer = Rc::new(Timer::new(&face));
+    timer.on_tick(move |_| {
+        let Some(b) = lookup(key) else { return };
+        let Some(inner) = b.owner.upgrade() else {
+            return;
+        };
+        if b.hint_used.get()
+            || !face.is_valid()
+            || !face.has_focus()
+            || !face.is_shown()
+            || !inner.panel.is_enabled()
+            || inner.m.borrow().editing
+            || unsafe { GetForegroundWindow() } != b.root
+            || !unsafe { UiaClientsAreListening() }.as_bool()
+        {
+            return;
+        }
+        // Use the standard UIA notification channel. A reader can queue or
+        // suppress this independently of how it presents control descriptions.
+        b.hint_used.set(true);
+        let result = unsafe {
+            UiaRaiseNotificationEvent(
+                &b.provider.to_interface::<IRawElementProviderSimple>(),
+                NotificationKind_Other,
+                NotificationProcessing_CurrentThenMostRecent,
+                &BSTR::from(super::ENTRY_HINT),
+                &BSTR::from("ExactSlider.ExactEntryHint"),
+            )
+        };
+        if result.is_err() {
+            b.hint_used.set(false)
+        }
+    });
+    let start = timer.clone();
+    face.on_set_focus(move |event| {
+        if !used.get() {
+            start.start(1500, true);
+        }
+        event.skip(true);
+    });
+    let stop = timer.clone();
+    face.on_kill_focus(move |event| {
+        stop.stop();
+        event.skip(true)
+    });
+    timer
+}
+
+pub(super) fn install(x: &ExactSlider, name: &str, notify_hint: bool) -> super::Result {
     let hwnd = HWND(x.0.slider_host.get_handle());
     let key = hwnd.0 as usize;
     let message = unsafe {
@@ -211,6 +272,14 @@ pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
     // Retain the wxDragon and UIA paths even if OLEACC is unavailable.
     let annotations =
         unsafe { CoCreateInstance(&CAccPropServices, None, CLSCTX_INPROC_SERVER) }.ok();
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    let hint_used = BINDINGS.with_borrow(|all| {
+        all.values()
+            .find(|b| b.root == root)
+            .map(|b| b.hint_used.clone())
+            .unwrap_or_default()
+    });
+    let hint_timer = notify_hint.then(|| hint_timer(x.0.slider_host, key, hint_used.clone()));
     BINDINGS.with_borrow_mut(|all| {
         all.insert(
             key,
@@ -219,6 +288,9 @@ pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
                 owner: Rc::downgrade(&x.0),
                 annotations,
                 track: HWND(x.0.slider.get_handle()),
+                root,
+                hint_used,
+                hint_timer,
             },
         );
     });
@@ -287,6 +359,9 @@ pub(super) fn refresh(x: &ExactSlider, name: Option<&str>, m: &Model) {
         (previous, std::mem::replace(model, m.clone()))
     };
     if old.value != m.value {
+        if let Some(timer) = &b.hint_timer {
+            timer.stop();
+        }
         unsafe {
             NotifyWinEvent(
                 EVENT_OBJECT_VALUECHANGE,
