@@ -31,6 +31,7 @@ use wxdragon::prelude::{Panel, Timer, WindowEvents, WxWidget};
 struct Provider {
     hwnd: usize,
     message: u32,
+    notify_hint: bool,
     state: RwLock<Option<(String, Model)>>,
 }
 fn unavailable() -> Error {
@@ -94,7 +95,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
         Ok(match id {
             UIA_ControlTypePropertyId => UIA_SliderControlTypeId.0.into(),
             UIA_NamePropertyId => name.as_str().into(),
-            UIA_HelpTextPropertyId => super::ENTRY_HINT.into(),
+            UIA_HelpTextPropertyId if !self.notify_hint => super::ENTRY_HINT.into(),
             UIA_IsKeyboardFocusablePropertyId => true.into(),
             UIA_ValueValuePropertyId => m.display().as_str().into(),
             UIA_RangeValueValuePropertyId => m.value.into(),
@@ -253,7 +254,7 @@ fn hint_timer(face: Panel, key: usize, used: Rc<Cell<bool>>) -> Rc<Timer<Panel>>
     timer
 }
 
-pub(super) fn install(x: &ExactSlider, name: &str, notify_hint: bool) -> super::Result {
+pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
     let hwnd = HWND(x.0.slider_host.get_handle());
     let key = hwnd.0 as usize;
     let message = unsafe {
@@ -267,6 +268,7 @@ pub(super) fn install(x: &ExactSlider, name: &str, notify_hint: bool) -> super::
     let provider = ComObject::new(Provider {
         hwnd: key,
         message,
+        notify_hint: x.0.notify_hint,
         state: RwLock::new(Some((name.into(), x.0.m.borrow().clone()))),
     });
     // Retain the wxDragon and UIA paths even if OLEACC is unavailable.
@@ -279,7 +281,9 @@ pub(super) fn install(x: &ExactSlider, name: &str, notify_hint: bool) -> super::
             .map(|b| b.hint_used.clone())
             .unwrap_or_default()
     });
-    let hint_timer = notify_hint.then(|| hint_timer(x.0.slider_host, key, hint_used.clone()));
+    let hint_timer =
+        x.0.notify_hint
+            .then(|| hint_timer(x.0.slider_host, key, hint_used.clone()));
     BINDINGS.with_borrow_mut(|all| {
         all.insert(
             key,

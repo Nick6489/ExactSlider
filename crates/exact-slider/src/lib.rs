@@ -39,7 +39,8 @@ impl Builder<'_> {
         self
     }
     /// On Windows, send a one-time UIA notification after a pause on a slider.
-    /// Enabled by default. Disabling it leaves the accessible help text intact.
+    /// Enabled by default. Set to false to use a persistent description instead.
+    /// Using only one channel prevents duplicate speech on focus.
     pub fn with_entry_hint_notification(mut self, enabled: bool) -> Self {
         self.notify_hint = enabled;
         self
@@ -117,6 +118,7 @@ impl Builder<'_> {
             slider,
             slider_host,
             edit,
+            notify_hint: cfg!(windows) && self.notify_hint,
             m: RefCell::new(self.m),
             blur: Cell::default(),
             changed: RefCell::default(),
@@ -125,7 +127,7 @@ impl Builder<'_> {
         x.set_name(&self.name);
         x.sync(false);
         #[cfg(windows)]
-        uia::install(&x, &self.name, self.notify_hint)?;
+        uia::install(&x, &self.name)?;
         x.bind();
         Ok(x)
     }
@@ -140,6 +142,7 @@ struct Inner {
     #[cfg(not(windows))]
     slider_host: Slider,
     edit: TextCtrl,
+    notify_hint: bool,
     m: RefCell<Model>,
     blur: Cell<bool>,
     changed: Listeners<f64>,
@@ -271,7 +274,11 @@ impl ExactSlider {
         self.0.slider.set_value(m.position());
         #[cfg(windows)]
         uia::refresh(self, None, &m);
-        self.0.slider_host.set_accessibility_description(ENTRY_HINT);
+        // Clear any old validation error without reintroducing an automatic
+        // focus description when the window already manages the hint.
+        self.0
+            .slider_host
+            .set_accessibility_description(if self.0.notify_hint { "" } else { ENTRY_HINT });
         if fire {
             self.notify(m.value)
         }

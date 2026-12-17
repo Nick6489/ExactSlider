@@ -30,6 +30,12 @@ impl IUIAutomationNotificationEventHandler_Impl for Listener_Impl {
 #[test]
 #[ignore = "Needs an interactive desktop and target/release/examples/basic.exe"]
 fn announces_once_after_pausing() {
+    // Run serially because the probes need foreground focus.
+    check_hint(false);
+    check_hint(true);
+}
+
+fn check_hint(enter_before_hint: bool) {
     let exe = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/release/examples/basic.exe");
     let mut app = Command::new(exe).spawn().unwrap();
@@ -53,7 +59,7 @@ fn announces_once_after_pausing() {
             .AddNotificationEventHandler(&root, TreeScope_Subtree, None, &handler)
             .unwrap();
         let _ = SetForegroundWindow(hwnd);
-        let tab = || {
+        let key = |code, scan| {
             sleep(Duration::from_millis(250));
             let focused = automation.GetFocusedElement().unwrap();
             assert_eq!(
@@ -62,30 +68,53 @@ fn announces_once_after_pausing() {
                 "Test window lost focus"
             );
             let target = focused.CurrentNativeWindowHandle().unwrap();
-            PostMessageW(Some(target), WM_KEYDOWN, WPARAM(9), LPARAM(0xf0001)).unwrap();
+            PostMessageW(Some(target), WM_KEYDOWN, WPARAM(code), LPARAM(scan)).unwrap();
             PostMessageW(
                 Some(target),
                 WM_KEYUP,
-                WPARAM(9),
-                LPARAM(0xc00f0001u32 as isize),
+                WPARAM(code),
+                LPARAM(scan | 0xc0000000u32 as isize),
             )
             .unwrap();
         };
+        let tab = || key(9, 0xf0001);
         tab();
-        tab();
-        assert!(
-            rx.recv_timeout(Duration::from_millis(1200)).is_err(),
-            "Hint from an abandoned slider"
-        );
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(2)).unwrap(),
-            "Press Enter to type an exact value."
-        );
-        tab();
-        assert!(
-            rx.recv_timeout(Duration::from_secs(2)).is_err(),
-            "Repeated hint"
-        );
+        if enter_before_hint {
+            key(13, 0x1c0001);
+            sleep(Duration::from_millis(200));
+            assert_eq!(
+                automation
+                    .GetFocusedElement()
+                    .unwrap()
+                    .CurrentControlType()
+                    .unwrap(),
+                UIA_EditControlTypeId
+            );
+            key(27, 0x10001);
+            tab();
+            assert!(
+                matches!(
+                    rx.recv_timeout(Duration::from_secs(2)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ),
+                "Hint after learning Enter"
+            );
+        } else {
+            tab();
+            assert!(
+                rx.recv_timeout(Duration::from_millis(1200)).is_err(),
+                "Hint from an abandoned slider"
+            );
+            assert_eq!(
+                rx.recv_timeout(Duration::from_secs(2)).unwrap(),
+                "Press Enter to type an exact value."
+            );
+            tab();
+            assert!(
+                rx.recv_timeout(Duration::from_secs(2)).is_err(),
+                "Repeated hint"
+            );
+        }
         automation
             .RemoveNotificationEventHandler(&root, &handler)
             .unwrap();
