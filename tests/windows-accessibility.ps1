@@ -48,6 +48,15 @@ try {
         if ($s.Current.ControlType -ne [System.Windows.Automation.ControlType]::Slider) { throw "Incorrect UIA role" }
         if ($s.Current.Name -eq "Sine frequency" -and $s.Current.IsEnabled) { throw "Inactive sine frequency reported enabled" }
         if ($s.Current.Name -ne $obj.accName(0) -or $v.Current.Value -ne $obj.accValue(0) -or $obj.accRole(0) -ne 51) { throw 'MSAA mismatch' }
+        if ($s.Current.Name -in 'Filter frequency','Sine frequency') {
+            if ($v.Current.Value -ne '1000.000 Hz' -or $r.Current.SmallChange -ne 10 -or $r.Current.LargeChange -ne 100) {
+                throw "Incorrect frequency precision or increments"
+            }
+            if ($s.Current.IsEnabled) {
+                $v.SetValue('1000.001 Hz')
+                if ($r.Current.Value -ne 1000.001 -or $obj.accValue(0) -ne '1000.001 Hz') { throw 'Frequency resolution lost' }
+            }
+        }
         if ($s.Current.Name -in 'Gain','Filter gain') {
             $gain = $true
             if ($r.Current.SmallChange -ne 0.5 -or $r.Current.LargeChange -ne 3) { throw "Incorrect gain increments" }

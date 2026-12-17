@@ -107,7 +107,7 @@ Start with a low device volume. Select the output, source and filter, then press
 
 | Parameter | Range | Resolution | Arrow | Page |
 | --- | --- | --- | --- | --- |
-| Filter and sine frequency | 20 to 20000 Hz | 0.1 | 10 | 100 |
+| Filter and sine frequency | 20 to 20000 Hz | 0.001 | 10 | 100 |
 | Filter gain | -18 to 18 dB | 0.001 | 0.5 | 3 |
 | Q | 0.1 to 10 | 0.001 | 0.1 | 1 |
 | Output | -60 to 0 dB | 0.01 | 1 | 6 |
