@@ -432,6 +432,22 @@ unsafe extern "system" fn subclass(
     key: usize,
     _: usize,
 ) -> LRESULT {
+    if msg == WM_SETFOCUS {
+        // Let wx establish focus first. The HWND focus event alone can leave
+        // NVDA silent on return visits, even when GetFocusedElement is correct.
+        let result = unsafe { DefSubclassProc(hwnd, msg, w, l) };
+        if unsafe { UiaClientsAreListening() }.as_bool()
+            && let Some(b) = lookup(key)
+        {
+            let _ = unsafe {
+                UiaRaiseAutomationEvent(
+                    &b.provider.to_interface::<IRawElementProviderSimple>(),
+                    UIA_AutomationFocusChangedEventId,
+                )
+            };
+        }
+        return result;
+    }
     if msg == WM_GETDLGCODE {
         let base = unsafe { DefSubclassProc(hwnd, msg, w, l) };
         return LRESULT(

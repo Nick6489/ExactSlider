@@ -26,6 +26,15 @@ public class SliderProbe {
     }
     [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr h,uint id,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out object o);
 }'
+function Wait-SliderValue([scriptblock]$MatchesValue, [string]$Failure) {
+    # Posted keys and cross-process accessibility updates can arrive after a fixed delay.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 50
+        if (& $MatchesValue) { return }
+    } while ($timer.ElapsedMilliseconds -lt 2000)
+    throw "$Failure (UIA $($r.Current.Value), MSAA $($obj.accValue(0)), OLEACC $($std.accValue(0)))"
+}
 $p = Start-Process -FilePath $Exe -PassThru
 try {
     for ($i=0; $i -lt 100 -and !$p.MainWindowHandle.ToInt64(); $i++) { Start-Sleep -Milliseconds 100; $p.Refresh() }
@@ -70,22 +79,18 @@ try {
             if ($r.Current.SmallChange -ne 0.5 -or $r.Current.LargeChange -ne 3) { throw "Incorrect gain increments" }
             [SliderProbe]::Watch($s)
             $v.SetValue('-6.125 dB')
-            Start-Sleep -Milliseconds 150
-            if ($std.accValue(0) -ne '-6.125 dB' -or $r.Current.Value -ne -6.125 -or $obj.accValue(0) -ne '-6.125 dB') { throw 'Text write failed' }
+            Wait-SliderValue { $std.accValue(0) -eq '-6.125 dB' -and $r.Current.Value -eq -6.125 -and $obj.accValue(0) -eq '-6.125 dB' } 'Text write failed'
             # A single resolution step stays inside the same percentage bucket.
             $r.SetValue(-6.124)
-            Start-Sleep -Milliseconds 150
-            if ($std.accValue(0) -ne '-6.124 dB' -or $v.Current.Value -ne '-6.124 dB' -or $obj.accValue(0) -ne '-6.124 dB') { throw 'Fine adjustment lost' }
+            Wait-SliderValue { $std.accValue(0) -eq '-6.124 dB' -and $v.Current.Value -eq '-6.124 dB' -and $obj.accValue(0) -eq '-6.124 dB' } 'Fine adjustment lost'
             $r.SetValue(-5.625)
-            Start-Sleep -Milliseconds 150
-            if ($std.accValue(0) -ne '-5.625 dB' -or $v.Current.Value -ne '-5.625 dB' -or $obj.accValue(0) -ne '-5.625 dB') { throw 'Numeric write failed' }
+            Wait-SliderValue { $std.accValue(0) -eq '-5.625 dB' -and $v.Current.Value -eq '-5.625 dB' -and $obj.accValue(0) -eq '-5.625 dB' } 'Numeric write failed'
             for ($i=0; $i -lt 20 -and !([SliderProbe]::TextEvent -and [SliderProbe]::NumericEvent); $i++) { Start-Sleep -Milliseconds 100 }
             if (![SliderProbe]::TextEvent -or ![SliderProbe]::NumericEvent) { throw "Missing change events. Text $([SliderProbe]::TextEvent), numeric $([SliderProbe]::NumericEvent)" }
             foreach ($keypad in $false, $true) {
                 $r.SetValue(-5.625)
                 [SliderProbe]::Zero($s.Current.NativeWindowHandle, $keypad)
-                Start-Sleep -Milliseconds 150
-                if ($r.Current.Value -ne 0 -or $obj.accValue(0) -ne "0.000 dB") { throw "Gain detent failed, keypad=$keypad" }
+                Wait-SliderValue { $r.Current.Value -eq 0 -and $obj.accValue(0) -eq "0.000 dB" } "Gain detent failed, keypad=$keypad"
                 if ($s.Current.Name -eq 'Filter gain') {
                     $frequency = $sliders | Where-Object { $_.Current.Name -eq 'Filter frequency' }
                     $previous = [SliderProbe]::GetNextDlgTabItem($p.MainWindowHandle, $s.Current.NativeWindowHandle, $true)
@@ -99,8 +104,7 @@ try {
         if ($s.Current.Name -eq "Percentage") {
             $r.SetValue(73)
             [SliderProbe]::Zero($s.Current.NativeWindowHandle, $false)
-            Start-Sleep -Milliseconds 150
-            if ($r.Current.Value -ne 50) { throw "Nonzero detent failed" }
+            Wait-SliderValue { $r.Current.Value -eq 50 } "Nonzero detent failed"
         }
     }
     if (!$gain) { throw 'No gain slider found' }
