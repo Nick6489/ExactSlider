@@ -1,0 +1,284 @@
+//! HWND-level UI Automation for the native trackbar. wxDragon handles MSAA.
+//! COM callers only see snapshots. wx handles and callbacks stay on the UI thread.
+use super::{ExactSlider, Inner, Model};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+    sync::RwLock,
+};
+use windows::Win32::{
+    Foundation::*,
+    System::Variant::VARIANT,
+    UI::{
+        Accessibility::*,
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
+};
+use windows_core::{
+    BOOL, BSTR, ComObject, Error, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, Result,
+    implement, w,
+};
+use wxdragon::prelude::WxWidget;
+
+#[implement(IRawElementProviderSimple, IValueProvider, IRangeValueProvider)]
+struct Provider {
+    hwnd: usize,
+    message: u32,
+    state: RwLock<Option<(String, Model)>>,
+}
+fn unavailable() -> Error {
+    HRESULT(UIA_E_ELEMENTNOTAVAILABLE as i32).into()
+}
+impl Provider {
+    fn snapshot(&self) -> Result<(String, Model)> {
+        self.state
+            .read()
+            .map_err(|_| unavailable())?
+            .clone()
+            .ok_or_else(unavailable)
+    }
+    fn apply(&self, value: f64) -> Result<()> {
+        let (_, mut m) = self.snapshot()?;
+        m.update(value, false)
+            .map_err(|_| Error::from(E_INVALIDARG))?;
+        let bits = value.to_bits();
+        let mut result = 0;
+        // No pointers cross the message boundary. Revalidate on the receiving thread.
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                HWND(self.hwnd as _),
+                self.message,
+                WPARAM(bits as u32 as usize),
+                LPARAM((bits >> 32) as isize),
+                SMTO_ABORTIFHUNG,
+                1500,
+                Some(&mut result),
+            )
+        };
+        if sent.0 == 0 {
+            return Err(unavailable());
+        }
+        match result {
+            1 => Ok(()),
+            2 => Err(HRESULT(UIA_E_ELEMENTNOTENABLED as i32).into()),
+            _ => Err(E_INVALIDARG.into()),
+        }
+    }
+}
+#[allow(non_upper_case_globals)] // Windows SDK identifiers
+impl IRawElementProviderSimple_Impl for Provider_Impl {
+    fn ProviderOptions(&self) -> Result<ProviderOptions> {
+        Ok(ProviderOptions_ServerSideProvider)
+    }
+    fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        self.snapshot()?;
+        unsafe { UiaHostProviderFromHwnd(HWND(self.hwnd as _)) }
+    }
+    fn GetPatternProvider(&self, id: UIA_PATTERN_ID) -> Result<IUnknown> {
+        match id {
+            UIA_ValuePatternId => self.to_interface::<IValueProvider>().cast(),
+            UIA_RangeValuePatternId => self.to_interface::<IRangeValueProvider>().cast(),
+            // An unsupported pattern is a null interface with S_OK.
+            _ => Err(Error::empty()),
+        }
+    }
+    fn GetPropertyValue(&self, id: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        let (name, m) = self.snapshot()?;
+        Ok(match id {
+            UIA_ControlTypePropertyId => UIA_SliderControlTypeId.0.into(),
+            UIA_NamePropertyId => name.as_str().into(),
+            UIA_ValueValuePropertyId => m.display().as_str().into(),
+            UIA_RangeValueValuePropertyId => m.value.into(),
+            UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
+            _ => VARIANT::default(),
+        })
+    }
+}
+impl IValueProvider_Impl for Provider_Impl {
+    fn Value(&self) -> Result<BSTR> {
+        Ok(self.snapshot()?.1.display().as_str().into())
+    }
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        Ok(false.into())
+    }
+    fn SetValue(&self, text: &PCWSTR) -> Result<()> {
+        if text.is_null() {
+            return Err(E_INVALIDARG.into());
+        }
+        // UIA supplies a NUL-terminated string valid for the duration of the call.
+        let text = unsafe { text.to_string() }.map_err(|_| Error::from(E_INVALIDARG))?;
+        let (_, mut m) = self.snapshot()?;
+        m.editing = true;
+        m.finish(Some(&text))
+            .map_err(|_| Error::from(E_INVALIDARG))?;
+        self.apply(m.value)
+    }
+}
+impl IRangeValueProvider_Impl for Provider_Impl {
+    fn Value(&self) -> Result<f64> {
+        Ok(self.snapshot()?.1.value)
+    }
+    fn Minimum(&self) -> Result<f64> {
+        Ok(self.snapshot()?.1.min)
+    }
+    fn Maximum(&self) -> Result<f64> {
+        Ok(self.snapshot()?.1.max)
+    }
+    fn SmallChange(&self) -> Result<f64> {
+        Ok(self.snapshot()?.1.step)
+    }
+    fn LargeChange(&self) -> Result<f64> {
+        Ok(self.snapshot()?.1.page)
+    }
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        Ok(false.into())
+    }
+    fn SetValue(&self, v: f64) -> Result<()> {
+        self.apply(v)
+    }
+}
+
+#[derive(Clone)]
+struct Binding {
+    provider: ComObject<Provider>,
+    owner: Weak<Inner>,
+}
+thread_local! {static BINDINGS:RefCell<HashMap<usize,Binding>>=RefCell::default();}
+fn lookup(hwnd: usize) -> Option<Binding> {
+    BINDINGS.with_borrow(|all| all.get(&hwnd).cloned())
+}
+
+pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
+    let hwnd = HWND(x.0.slider.get_handle());
+    let key = hwnd.0 as usize;
+    let message = unsafe {
+        RegisterWindowMessageW(w!(
+            "ExactSlider.SetValue.7B824BAF-487D-4C87-938E-4429D81266BD"
+        ))
+    };
+    if message == 0 || !unsafe { SetWindowSubclass(hwnd, Some(subclass), key, 0) }.as_bool() {
+        return Err("Could not attach slider accessibility provider");
+    }
+    let provider = ComObject::new(Provider {
+        hwnd: key,
+        message,
+        state: RwLock::new(Some((name.into(), x.0.m.borrow().clone()))),
+    });
+    BINDINGS.with_borrow_mut(|all| {
+        all.insert(
+            key,
+            Binding {
+                provider,
+                owner: Rc::downgrade(&x.0),
+            },
+        );
+    });
+    Ok(())
+}
+
+pub(super) fn refresh(x: &ExactSlider, name: Option<&str>, m: &Model) {
+    let Some(b) = lookup(x.0.slider.get_handle() as usize) else {
+        return;
+    };
+    let (previous_name, old) = {
+        let Ok(mut state) = b.provider.state.write() else {
+            return;
+        };
+        let Some((label, model)) = state.as_mut() else {
+            return;
+        };
+        let previous = name.map(|s| std::mem::replace(label, s.into()));
+        (previous, std::mem::replace(model, m.clone()))
+    };
+    if !unsafe { UiaClientsAreListening() }.as_bool() {
+        return;
+    }
+    let p = b.provider.to_interface::<IRawElementProviderSimple>();
+    let raise = |property, from: VARIANT, to: VARIANT| {
+        let _ = unsafe { UiaRaiseAutomationPropertyChangedEvent(&p, property, &from, &to) };
+    };
+    if let (Some(previous), Some(current)) = (previous_name, name)
+        && previous != current
+    {
+        raise(UIA_NamePropertyId, previous.as_str().into(), current.into());
+    }
+    if old.display() != m.display() {
+        raise(
+            UIA_ValueValuePropertyId,
+            old.display().as_str().into(),
+            m.display().as_str().into(),
+        )
+    }
+    for (id, from, to) in [
+        (UIA_RangeValueValuePropertyId, old.value, m.value),
+        (UIA_RangeValueMinimumPropertyId, old.min, m.min),
+        (UIA_RangeValueMaximumPropertyId, old.max, m.max),
+        (UIA_RangeValueSmallChangePropertyId, old.step, m.step),
+        (UIA_RangeValueLargeChangePropertyId, old.page, m.page),
+    ] {
+        if from != to {
+            raise(id, from.into(), to.into())
+        }
+    }
+}
+
+// The subclass is installed and removed on the wx thread. Never retain a map
+// borrow across UIA calls, which can synchronously reenter the window procedure.
+unsafe extern "system" fn subclass(
+    hwnd: HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    key: usize,
+    _: usize,
+) -> LRESULT {
+    if msg == WM_NCDESTROY {
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, Some(subclass), key);
+        }
+        let removed = BINDINGS.with_borrow_mut(|all| all.remove(&key));
+        if let Some(b) = removed {
+            if let Ok(mut state) = b.provider.state.write() {
+                *state = None
+            }
+            unsafe {
+                let _ =
+                    UiaDisconnectProvider(&b.provider.to_interface::<IRawElementProviderSimple>());
+            }
+        }
+    } else if msg == WM_GETOBJECT
+        && l.0 as i32 == UiaRootObjectId
+        && let Some(b) = lookup(key)
+    {
+        return unsafe {
+            UiaReturnRawElementProvider(
+                hwnd,
+                w,
+                l,
+                &b.provider.to_interface::<IRawElementProviderSimple>(),
+            )
+        };
+    } else if msg >= 0xc000
+        && let Some(b) = lookup(key)
+        && msg == b.provider.message
+    {
+        let Some(owner) = b.owner.upgrade() else {
+            return LRESULT(0);
+        };
+        let x = ExactSlider(owner);
+        if !x.is_enabled() || !x.0.slider.is_shown() || !unsafe { IsWindowVisible(hwnd) }.as_bool()
+        {
+            return LRESULT(2);
+        }
+        let value = f64::from_bits((l.0 as u64) << 32 | w.0 as u32 as u64);
+        return LRESULT(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                x.set_value_notify(value, true).is_ok()
+            }))
+            .unwrap_or(false) as isize,
+        );
+    }
+    unsafe { DefSubclassProc(hwnd, msg, w, l) }
+}

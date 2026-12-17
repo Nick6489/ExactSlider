@@ -1,0 +1,56 @@
+param([string]$Exe = 'target/release/examples/basic.exe')
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,Accessibility
+Add-Type -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase -TypeDefinition 'using System.Windows.Automation; using System; using System.Runtime.InteropServices;
+public class SliderProbe {
+    public static volatile bool TextEvent, NumericEvent;
+    public static void Watch(AutomationElement element) {
+        Automation.AddAutomationPropertyChangedEventHandler(element, TreeScope.Element,
+            (sender, args) => {
+                if (args.Property == ValuePattern.ValueProperty && Equals(args.NewValue, "-6.125 dB")) TextEvent = true;
+                if (args.Property == RangeValuePattern.ValueProperty && Equals(args.NewValue, -5.625)) NumericEvent = true;
+            }, ValuePattern.ValueProperty, RangeValuePattern.ValueProperty);
+    }
+    [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr h,uint id,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out object o);
+}'
+$p = Start-Process -FilePath $Exe -PassThru
+try {
+    for ($i=0; $i -lt 100 -and !$p.MainWindowHandle.ToInt64(); $i++) { Start-Sleep -Milliseconds 100; $p.Refresh() }
+    Start-Sleep -Milliseconds 650
+    $p.Refresh()
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+    $els = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    $sliders = @($els | Where-Object { $_.Current.ClassName -eq 'msctls_trackbar32' })
+    foreach ($s in $sliders) {
+        $g = [Guid]'618736e0-3c3d-11cf-810c-00aa00389b71'
+        $obj = $null
+        [void][SliderProbe]::AccessibleObjectFromWindow($s.Current.NativeWindowHandle,4294967292,[ref]$g,[ref]$obj)
+        $v = $s.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $r = $s.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        "$($s.Current.Name) $($s.Current.ControlType.ProgrammaticName) UIA $($v.Current.Value) numeric $($r.Current.Value) MSAA $($obj.accName(0)) $($obj.accValue(0))"
+        if ($s.Current.ControlType -ne [System.Windows.Automation.ControlType]::Slider) { throw "Incorrect UIA role" }
+        if ($s.Current.Name -eq "Sine frequency" -and $s.Current.IsEnabled) { throw "Inactive sine frequency reported enabled" }
+        if ($s.Current.Name -ne $obj.accName(0) -or $v.Current.Value -ne $obj.accValue(0) -or $obj.accRole(0) -ne 51) { throw 'MSAA mismatch' }
+        if ($s.Current.Name -in 'Gain','Filter gain') {
+            $gain = $true
+            if ($r.Current.SmallChange -ne 0.5 -or $r.Current.LargeChange -ne 3) { throw "Incorrect gain increments" }
+            [SliderProbe]::Watch($s)
+            $v.SetValue('-6.125 dB')
+            Start-Sleep -Milliseconds 150
+            if ($r.Current.Value -ne -6.125 -or $obj.accValue(0) -ne '-6.125 dB') { throw 'Text write failed' }
+            $r.SetValue(-5.625)
+            Start-Sleep -Milliseconds 150
+            if ($v.Current.Value -ne '-5.625 dB' -or $obj.accValue(0) -ne '-5.625 dB') { throw 'Numeric write failed' }
+            for ($i=0; $i -lt 20 -and !([SliderProbe]::TextEvent -and [SliderProbe]::NumericEvent); $i++) { Start-Sleep -Milliseconds 100 }
+            if (![SliderProbe]::TextEvent -or ![SliderProbe]::NumericEvent) { throw "Missing change events. Text $([SliderProbe]::TextEvent), numeric $([SliderProbe]::NumericEvent)" }
+            "Both gain writes and events passed"
+        }
+    }
+    if (!$gain) { throw 'No gain slider found' }
+} finally {
+    [System.Windows.Automation.Automation]::RemoveAllEventHandlers()
+    $p.Refresh()
+    [void]$p.CloseMainWindow()
+    if (!$p.WaitForExit(5000)) { throw 'Test window failed to close' }
+    if ($p.ExitCode -ne 0) { throw "Unexpected process exit $($p.ExitCode)" }
+}

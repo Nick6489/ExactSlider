@@ -1,5 +1,7 @@
 //! Native wxDragon slider with temporary exact entry. See the basic example.
 mod model;
+#[cfg(windows)]
+mod uia;
 use model::Model;
 pub use model::{Mapping, Result};
 use std::{
@@ -92,6 +94,8 @@ impl Builder<'_> {
         }));
         x.set_name(&self.name);
         x.sync(false);
+        #[cfg(windows)]
+        uia::install(&x, &self.name)?;
         x.bind();
         Ok(x)
     }
@@ -141,6 +145,11 @@ impl WxWidget for ExactSlider {
     }
     fn set_name(&self, name: &str) {
         self.0.label.set_label(name);
+        #[cfg(windows)]
+        {
+            let model = self.0.m.borrow().clone();
+            uia::refresh(self, Some(name), &model);
+        }
         for w in [&self.0.slider as &dyn WxWidget, &self.0.edit] {
             w.set_name(name);
             w.set_accessibility_label(name)
@@ -223,6 +232,8 @@ impl ExactSlider {
         // Publish the engineering value before a native position change can notify AT.
         self.0.slider.set_accessibility_value(&m.display());
         self.0.slider.set_value(m.position());
+        #[cfg(windows)]
+        uia::refresh(self, None, &m);
         self.0
             .slider
             .set_accessibility_description("Press Enter to type an exact value");

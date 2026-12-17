@@ -71,11 +71,11 @@ The widget uses a stable Panel with a visible StaticText label and retained Slid
 
 wxDragon 0.9.25 receives stable accessibility labels, descriptions and formatted slider values. Native edit text supplies its own value. No speech API, custom drawing or JUCE dependency is used.
 
-- Windows MSAA returned slider role 51, Percentage with 50 %, Gain with -4.250 dB and Filter frequency with 1000.0 Hz. A separate UI Automation probe returned blank slider names. Inspect both paths with each reader. Do not assume UIA RangeValue reports engineering units.
+- Windows retains wxDragon MSAA and supplies a UI Automation provider for the trackbar HWND. UIA Value exposes formatted text such as -6.125 dB. RangeValue supplies the engineering number, min, max and both increments. Both support writes and change events. The Windows-only windows and windows-core bindings are needed because wxDragon 0.9.25 does not expose a trackbar UIA provider hook. COM reads use snapshots, and changes return to the wx thread. The edit field stays native.
 - On macOS wxDragon sends the value to the native accessibility view. Verify the spoken result with VoiceOver.
 - GTK's wxDragon setters for accessible names, values and descriptions currently do nothing. Adjacent labels and the status field help, but Orca may expose native ticks and may lack the intended association.
 
-Recommended upstream work is a GTK label association and formatted range value bridge, plus a Windows UIA name and engineering-value provider that preserves the native role and emits value-change notifications. Verify macOS value-description support independently. Screen reader compatibility remains unconfirmed.
+Before the UIA provider was added, a user reported correct NVDA speech and percentage-only JAWS speech. The new Windows probe checks values and events across processes. Repeat the speech test with both readers after changes. Whether JAWS chooses the formatted text is still unverified. Recommended upstream additions are a wxDragon slider UIA provider hook and GTK label and formatted range value support. Verify macOS value-description support independently.
 
 ## License
 

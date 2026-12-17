@@ -71,11 +71,11 @@ The widget uses a stable Panel with a visible StaticText label and retained Slid
 
 wxDragon 0.9.25 receives stable accessibility labels, descriptions and formatted slider values. Native edit text supplies its own value. No speech API, custom drawing or JUCE dependency is used.
 
-- Windows MSAA returned slider role 51, Percentage with 50 %, Gain with -4.250 dB and Filter frequency with 1000.0 Hz. A separate UI Automation probe returned blank slider names. Inspect both paths with each reader. Do not assume UIA RangeValue reports engineering units.
+- Windows retains wxDragon MSAA and supplies a UI Automation provider for the trackbar HWND. UIA Value exposes formatted text such as -6.125 dB. RangeValue supplies the engineering number, min, max and both increments. Both support writes and change events. The Windows-only windows and windows-core bindings are needed because wxDragon 0.9.25 does not expose a trackbar UIA provider hook. COM reads use snapshots, and changes return to the wx thread. The edit field stays native.
 - On macOS wxDragon sends the value to the native accessibility view. Verify the spoken result with VoiceOver.
 - GTK's wxDragon setters for accessible names, values and descriptions currently do nothing. Adjacent labels and the status field help, but Orca may expose native ticks and may lack the intended association.
 
-Recommended upstream work is a GTK label association and formatted range value bridge, plus a Windows UIA name and engineering-value provider that preserves the native role and emits value-change notifications. Verify macOS value-description support independently. Screen reader compatibility remains unconfirmed.
+Before the UIA provider was added, a user reported correct NVDA speech and percentage-only JAWS speech. The new Windows probe checks values and events across processes. Repeat the speech test with both readers after changes. Whether JAWS chooses the formatted text is still unverified. Recommended upstream additions are a wxDragon slider UIA provider hook and GTK label and formatted range value support. Verify macOS value-description support independently.
 
 ## Build and run
 
@@ -95,7 +95,7 @@ cargo build --release --workspace --examples --bins
 cargo package -p exact-slider
 ```
 
-The basic example has percentage, signed gain, log frequency and Q controls, a Q enable toggle and a programmatic gain button. The library depends only on wxDragon at runtime. Windows example resources use embed-resource 3.0.12. The independently packaged crate includes its own [guide](crates/exact-slider/README.md) and license.
+The basic example has percentage, signed gain, log frequency and Q controls, a Q enable toggle and a programmatic gain button. The library uses wxDragon and, on Windows, the Windows API bindings for UI Automation. Windows example resources use embed-resource 3.0.12. The independently packaged crate includes its own [guide](crates/exact-slider/README.md) and license.
 
 ## ExactEQ
 
@@ -113,6 +113,17 @@ Frequency maxima also respect 45% of device rate. Shelves use fixed slope 1 and 
 CPAL 0.18.2 uses the selected device's default configuration. F32, F64, I16, I32 and U16 output are supported. Hound 3.5.1 decodes common integer PCM and 32-bit float WAVs while stopped. Loading is synchronous and capped at 16 million frames. Channels are averaged to mono, linearly interpolated at device rate and looped. All output channels carry the same signal. Large files may pause the interface and linear resampling can alias.
 
 The audio callback reads atomic parameters at block boundaries. It generates pink noise, white noise or sine, or reads an immutable WAV buffer. A direct-form I biquad uses [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) formulas. Coefficients, bypass mix, sine frequency and output gain approach their targets with a 5 ms time constant. Stop lets gain decay before a UI timer drops the stream. Inputs use headroom and output clamps at ±0.8. This is a listening demo, with no calibrated loudness guarantee. Stream failures are signaled to the GUI, which reports them in Status.
+
+## Windows accessibility regression test
+
+After the release build, run each command in a fresh PowerShell process on an interactive Windows desktop.
+
+```powershell
+pwsh -File tests/windows-accessibility.ps1
+pwsh -File tests/windows-accessibility.ps1 target/release/ExactEQ.exe
+```
+
+The probe compares MSAA and UI Automation, writes both text and numeric gain, and checks both change events. For a listening check focus Gain, enter -6.125, press Enter and then Right. Listen for -6.125 dB followed by -5.625 dB. Check for percentage speech and duplicate announcements.
 
 ## Manual verification
 
