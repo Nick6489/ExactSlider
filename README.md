@@ -1,0 +1,136 @@
+# ExactSlider
+
+ExactSlider lets you explore a value with a native slider, then press Enter and type an exact number in the same space. It works with wxDragon sizers. A gain control can move in half-decibel steps while accepting -6.125 dB.
+
+## Add the library
+
+Use a current stable Rust toolchain. From an application alongside this checkout, run the following commands. The path dependency works before publication.
+
+```sh
+cargo add wxdragon@0.9.25 --no-default-features
+cargo add exact-slider --path ../ExactSlider/crates/exact-slider
+```
+
+Build on the wx GUI thread with an existing panel and sizer. Import the wxDragon prelude for standard widget operations.
+
+```rust
+use exact_slider::{ExactSlider, Mapping};
+use wxdragon::prelude::*;
+
+fn add_gain(panel: &Panel, sizer: &BoxSizer, status: TextCtrl) -> ExactSlider {
+    let gain = ExactSlider::builder(panel)
+        .with_name("Gain")
+        .with_range(-60.0, 12.0)
+        .with_value(-6.125)
+        .with_default_value(0.0)
+        .with_resolution(0.001)
+        .with_step(0.5)
+        .with_page_step(3.0)
+        .with_precision(3)
+        .with_unit("dB")
+        .with_mapping(Mapping::Linear)
+        .build().expect("valid gain range");
+    sizer.add(&gain, 0, SizerFlag::Expand | SizerFlag::All, 8);
+    gain.on_value_changed(move |v| status.change_value(&format!("{v} dB")));
+    gain.on_validation_error(move |message| status.change_value(&message));
+    gain
+}
+```
+
+Use a labeled, keyboard-reachable read-only status field. Each registration adds a listener. Avoid retaining a clone of a slider inside its own listener as this creates a reference cycle. Clones share the same native children and state. The parent owns the windows.
+
+## Keyboard and editing
+
+| Key | Slider | Editor |
+| --- | --- | --- |
+| Right or Up | Add one step | Native text navigation |
+| Left or Down | Subtract one step | Native text navigation |
+| Page Up or Page Down | Add or subtract a page | Native editing |
+| Home or End | Minimum or maximum | Start or end of text |
+| Enter or keypad Enter | Select the whole number for editing | Validate, close and focus the slider |
+| Escape | Leave to the host | Discard and focus the slider |
+| Tab or Shift+Tab | Navigate | Discard and continue navigation |
+
+Clicking away also cancels. Copy, paste and modified navigation remain native. Unmodified keypad navigation codes are supported. The character hook consumes handled keys before dialog defaults, with a key-down fallback. wxDragon's natural keys use one native tick and a tenth of the native range, so they are left off. Only one path handles a consumed adjustment.
+
+Use `begin_edit`, `commit_edit`, `cancel_edit` and `is_editing` for explicit transitions. The text control owns the draft. A call to `set_value` changes the committed value without rewriting the draft. Cancel keeps that latest committed value. A valid commit replaces it. Invalid input restores the slider and leaves the committed value intact. The error becomes the slider description where supported and goes to `on_validation_error`.
+
+`value()` returns the authoritative number. `set_value` and `reset` are silent. Use `set_value_notify(v, true)` to request notification. Listeners run synchronously once per actual change. Setters for range, resolution, step, page step and unit return a Result and leave the old configuration intact on failure. Range and resolution changes clamp and snap the current and reset values. The reset point defaults to the initial value. Use `set_name`, `enable`, `show` and `set_focus` through WxWidget. Hiding or disabling cancels editing.
+
+## Numbers and mapping
+
+Input is locale independent. Use ASCII digits, an optional leading sign, a period for fractions and optionally the exact case-sensitive suffix with or without a space. Surrounding whitespace is ignored. Commas, grouping, scientific notation, non-finite numbers and values outside the closed range are rejected. Choose a nonnumeric unit such as Hz or dB.
+
+Values use f64. The grid starts at minimum. Entry rounds to the closest resolution interval, and both endpoints are reachable even for a partial last interval. Precision controls fractional display digits (0 through 15). The editor uses more digits when needed to open a value losslessly. Choose steps at least as large as the resolution to avoid no-op adjustments.
+
+Linear positions span the grid. Logarithmic positions require a positive minimum and use enough integer ticks to resolve the highest, most widely spaced part of the curve. The count is bounded using max × ln(max/min) / resolution. A partial final interval is extended to a full cell for mapping and capped at the actual maximum. Arrow and page steps are additive under both mappings. Configurations exceeding signed 32-bit tick capacity or the floating-point precision guard return an error. Native pointer travel is limited by screen pixels. The control retains its own value independently of thumb position.
+
+## Accessibility and platform status
+
+The widget uses a stable Panel with a visible StaticText label and retained Slider and single-line TextCtrl children. Only the active input is shown. A panel idle handler finishes focus-loss cancellation after native navigation. It checks the window handle and current focus. No deferred task holds raw window pointers. Hosts suppressing idle events should test focus loss explicitly.
+
+wxDragon 0.9.25 receives stable accessibility labels, descriptions and formatted slider values. Native edit text supplies its own value. No speech API, custom drawing or JUCE dependency is used.
+
+- Windows MSAA returned slider role 51, Percentage with 50 %, Gain with -4.250 dB and Filter frequency with 1000.0 Hz. A separate UI Automation probe returned blank slider names. Inspect both paths with each reader. Do not assume UIA RangeValue reports engineering units.
+- On macOS wxDragon sends the value to the native accessibility view. Verify the spoken result with VoiceOver.
+- GTK's wxDragon setters for accessible names, values and descriptions currently do nothing. Adjacent labels and the status field help, but Orca may expose native ticks and may lack the intended association.
+
+Recommended upstream work is a GTK label association and formatted range value bridge, plus a Windows UIA name and engineering-value provider that preserves the native role and emits value-change notifications. Verify macOS value-description support independently. Screen reader compatibility remains unconfirmed.
+
+## Build and run
+
+Use stable Rust with the 2024 edition and a native C++ build environment. wxdragon-sys can download wxWidgets 3.3.4 and build native code on a cold cache. Allow network access during setup. Neither demo requires network access at runtime.
+
+- Windows x64 uses the MSVC Rust target, Visual Studio C++ build tools, CMake and Windows SDK resource compiler. The build scripts link Common Controls v6 and version resources for both programs.
+- macOS needs Xcode command line tools and CMake. CPAL uses Core Audio.
+- Ubuntu needs build-essential, CMake, pkg-config, GTK 3 development files and ALSA development files. The full apt list is in [CI](.github/workflows/ci.yml). Run the demos from a graphical desktop.
+
+```sh
+cargo run -p exact-slider --example basic
+cargo run --release -p exact-eq
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --release --workspace --examples --bins
+cargo package -p exact-slider
+```
+
+The basic example has percentage, signed gain, log frequency and Q controls, a Q enable toggle and a programmatic gain button. The library depends only on wxDragon at runtime. Windows example resources use embed-resource 3.0.12. The independently packaged crate includes its own [guide](crates/exact-slider/README.md) and license.
+
+## ExactEQ
+
+Start with a low device volume. Select the output, source and filter, then press Play. The default is pink noise with output at -30 dB. No input device or WAV file is needed. Device and source changes require Stop. Filter type, bypass and enabled sliders work live. Reset restores frequency, gain and Q. If there is no usable output the controls remain available and Play is disabled.
+
+| Parameter | Range | Resolution | Arrow | Page |
+| --- | --- | --- | --- | --- |
+| Filter and sine frequency | 20 to 20000 Hz | 0.1 | 10 | 100 |
+| Filter gain | -18 to 18 dB | 0.001 | 0.5 | 3 |
+| Q | 0.1 to 10 | 0.001 | 0.1 | 1 |
+| Output | -60 to 0 dB | 0.01 | 1 | 6 |
+
+Frequency maxima also respect 45% of device rate. Shelves use fixed slope 1 and disable Q. Pass filters disable gain. Only sine enables its generator frequency.
+
+CPAL 0.18.2 uses the selected device's default configuration. F32, F64, I16, I32 and U16 output are supported. Hound 3.5.1 decodes common integer PCM and 32-bit float WAVs while stopped. Loading is synchronous and capped at 16 million frames. Channels are averaged to mono, linearly interpolated at device rate and looped. All output channels carry the same signal. Large files may pause the interface and linear resampling can alias.
+
+The audio callback reads atomic parameters at block boundaries. It generates pink noise, white noise or sine, or reads an immutable WAV buffer. A direct-form I biquad uses [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) formulas. Coefficients, bypass mix, sine frequency and output gain approach their targets with a 5 ms time constant. Stop lets gain decay before a UI timer drops the stream. Inputs use headroom and output clamps at ±0.8. This is a listening demo, with no calibrated loudness guarantee. Stream failures are signaled to the GUI, which reports them in Status.
+
+## Manual verification
+
+Run the basic example first. Record OS, reader version, backend, device and what the reader says. Repeat with NVDA, JAWS and Narrator on Windows where available, VoiceOver on macOS and Orca on Linux. Inspect the accessibility tree alongside speech.
+
+1. Tab from the previous control. Verify one slider stop, name, enabled state, role and engineering value including unit. Check that no hidden edit is actionable.
+2. Test all arrows, Page Up/Down, Home and End, including keypad navigation with Num Lock off. Check boundaries, direction and one notification per change. On Gain one Right adds 0.5 dB.
+3. Press Enter and repeat with keypad Enter. Confirm one named editable field with the complete number selected and no actionable slider. Type, select, copy, paste, delete and undo. Check surrounding control positions.
+4. Enter -6.125 dB, commit and reopen. Check focus returns to Gain, the value survives exactly and no extra change fires. Repeat with and without the unit.
+5. Try 999, a comma decimal, NaN and blank text. Check the old value and focus, then review the error description and read-only Status. Test Escape with a different draft.
+6. Start a draft and leave with Tab, Shift+Tab and a mouse click. Confirm cancellation, no phantom stops and no focus jump after idle. Disable and reenable Q. Exercise the gain button.
+7. In a host test, schedule set_value during an edit with a wx timer. The draft must survive. Escape should reveal the external update and a valid commit should replace it.
+8. Embed in a host dialog with default OK and Cancel. Confirm Enter starts and commits editing without accepting the dialog, Escape cancels the edit alone, and dialog keys work elsewhere.
+9. Close the parent during editing and immediately after Tab. Repeat transitions and window creation, watching process memory and native handle counts for sustained growth.
+10. In ExactEQ, select sine at 1000 Hz, peaking EQ at 1000 Hz and press Play. Enter -6.125 dB, compare bypass and reset, then cancel another edit and check that audio stays unchanged. Sweep frequency and Q with pink noise and try all filters. Check dynamic availability, Start/Stop ramps, WAV wrapping, a lower-rate device, no output and disconnect handling.
+
+Windows smoke checks exercised native adjustment, replacement of selected text, commit, Escape and a 48 kHz Play/Stop cycle. Listening quality, dialog integration, sustained resource use and the reader matrix above require manual verification. See [CI runs](https://github.com/Nick6489/ExactSlider/actions) for platform build results.
+
+## Design references and license
+
+[wxDragon](https://github.com/AllenDang/wxDragon) supplies the public native API. [QuietList](https://github.com/accessware/quiet-list) inspired sizer integration. [ToneTrace](https://github.com/dgl1984/tonetrace) inspired the edit lifecycle. Both workspace projects are [MIT licensed](LICENSE).
