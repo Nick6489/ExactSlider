@@ -75,7 +75,7 @@ wxDragon 0.9.25 receives stable accessibility labels, descriptions and formatted
 - On macOS wxDragon sends the value to the native accessibility view. Verify the spoken result with VoiceOver.
 - GTK's wxDragon setters for accessible names, values and descriptions currently do nothing. Adjacent labels and the status field help, but Orca may expose native ticks and may lack the intended association.
 
-Before the UIA provider was added, a user reported correct NVDA speech and percentage-only JAWS speech. The new Windows probe checks values and events across processes. Repeat the speech test with both readers after changes. Whether JAWS chooses the formatted text is still unverified. Recommended upstream additions are a wxDragon slider UIA provider hook and GTK label and formatted range value support. Verify macOS value-description support independently.
+With the UIA provider alone, an NVDA user reported correct values while JAWS still spoke percentages. Windows also exposes a standard OLEACC trackbar proxy. A direct query to that proxy returned 77 for -4.250 dB. ExactSlider now uses PROPID_ACC_VALUEMAP to associate the active native position with its formatted value before programmatic thumb movement. This keeps the map small at high resolution. If Windows annotation services are unavailable, the stock proxy can still return percentages. Screen reader speech with this change needs verification. Recommended upstream additions are a wxDragon slider UIA provider hook and GTK label and formatted range value support. Verify macOS value-description support independently.
 
 ## License
 

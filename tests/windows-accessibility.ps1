@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,Accessibility
 Add-Type -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase -TypeDefinition 'using System.Windows.Automation; using System; using System.Runtime.InteropServices;
 public class SliderProbe {
+    [DllImport("oleacc.dll")] public static extern int CreateStdAccessibleObject(IntPtr h,int id,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out object o);
     public static volatile bool TextEvent, NumericEvent;
     public static void Watch(AutomationElement element) {
         Automation.AddAutomationPropertyChangedEventHandler(element, TreeScope.Element,
@@ -25,9 +26,14 @@ try {
         $g = [Guid]'618736e0-3c3d-11cf-810c-00aa00389b71'
         $obj = $null
         [void][SliderProbe]::AccessibleObjectFromWindow($s.Current.NativeWindowHandle,4294967292,[ref]$g,[ref]$obj)
+        # Ask OLEACC for the stock proxy directly, bypassing wxAccessible.
+        $std = $null
+        $hr = [SliderProbe]::CreateStdAccessibleObject($s.Current.NativeWindowHandle,-4,[ref]$g,[ref]$std)
+        if ($hr -ne 0) { throw "Cannot create standard MSAA proxy. HRESULT $hr" }
         $v = $s.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $r = $s.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
-        "$($s.Current.Name) $($s.Current.ControlType.ProgrammaticName) UIA $($v.Current.Value) numeric $($r.Current.Value) MSAA $($obj.accName(0)) $($obj.accValue(0))"
+        "$($s.Current.Name) $($s.Current.ControlType.ProgrammaticName) UIA $($v.Current.Value) numeric $($r.Current.Value) MSAA $($obj.accName(0)) $($obj.accValue(0)) OLEACC $($std.accValue(0))"
+        if ($std.accValue(0) -ne $v.Current.Value) { throw "Stock trackbar proxy value mismatch" }
         if ($s.Current.ControlType -ne [System.Windows.Automation.ControlType]::Slider) { throw "Incorrect UIA role" }
         if ($s.Current.Name -eq "Sine frequency" -and $s.Current.IsEnabled) { throw "Inactive sine frequency reported enabled" }
         if ($s.Current.Name -ne $obj.accName(0) -or $v.Current.Value -ne $obj.accValue(0) -or $obj.accRole(0) -ne 51) { throw 'MSAA mismatch' }
@@ -37,13 +43,17 @@ try {
             [SliderProbe]::Watch($s)
             $v.SetValue('-6.125 dB')
             Start-Sleep -Milliseconds 150
-            if ($r.Current.Value -ne -6.125 -or $obj.accValue(0) -ne '-6.125 dB') { throw 'Text write failed' }
+            if ($std.accValue(0) -ne '-6.125 dB' -or $r.Current.Value -ne -6.125 -or $obj.accValue(0) -ne '-6.125 dB') { throw 'Text write failed' }
+            # A single resolution step stays inside the same percentage bucket.
+            $r.SetValue(-6.124)
+            Start-Sleep -Milliseconds 150
+            if ($std.accValue(0) -ne '-6.124 dB' -or $v.Current.Value -ne '-6.124 dB' -or $obj.accValue(0) -ne '-6.124 dB') { throw 'Fine adjustment lost' }
             $r.SetValue(-5.625)
             Start-Sleep -Milliseconds 150
-            if ($v.Current.Value -ne '-5.625 dB' -or $obj.accValue(0) -ne '-5.625 dB') { throw 'Numeric write failed' }
+            if ($std.accValue(0) -ne '-5.625 dB' -or $v.Current.Value -ne '-5.625 dB' -or $obj.accValue(0) -ne '-5.625 dB') { throw 'Numeric write failed' }
             for ($i=0; $i -lt 20 -and !([SliderProbe]::TextEvent -and [SliderProbe]::NumericEvent); $i++) { Start-Sleep -Milliseconds 100 }
             if (![SliderProbe]::TextEvent -or ![SliderProbe]::NumericEvent) { throw "Missing change events. Text $([SliderProbe]::TextEvent), numeric $([SliderProbe]::NumericEvent)" }
-            "Both gain writes and events passed"
+            "Gain writes, fine adjustment and events passed"
         }
     }
     if (!$gain) { throw 'No gain slider found' }

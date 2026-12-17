@@ -231,6 +231,8 @@ impl ExactSlider {
         let m = self.0.m.borrow().clone();
         // Publish the engineering value before a native position change can notify AT.
         self.0.slider.set_accessibility_value(&m.display());
+        #[cfg(windows)]
+        uia::annotate(self, &m);
         self.0.slider.set_value(m.position());
         #[cfg(windows)]
         uia::refresh(self, None, &m);

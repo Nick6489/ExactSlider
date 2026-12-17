@@ -9,7 +9,10 @@ use std::{
 };
 use windows::Win32::{
     Foundation::*,
-    System::Variant::VARIANT,
+    System::{
+        Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+        Variant::VARIANT,
+    },
     UI::{
         Accessibility::*,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -144,6 +147,7 @@ impl IRangeValueProvider_Impl for Provider_Impl {
 struct Binding {
     provider: ComObject<Provider>,
     owner: Weak<Inner>,
+    annotations: Option<IAccPropServices>,
 }
 thread_local! {static BINDINGS:RefCell<HashMap<usize,Binding>>=RefCell::default();}
 fn lookup(hwnd: usize) -> Option<Binding> {
@@ -166,16 +170,50 @@ pub(super) fn install(x: &ExactSlider, name: &str) -> super::Result {
         message,
         state: RwLock::new(Some((name.into(), x.0.m.borrow().clone()))),
     });
+    // Retain the wxDragon and UIA paths even if OLEACC is unavailable.
+    let annotations =
+        unsafe { CoCreateInstance(&CAccPropServices, None, CLSCTX_INPROC_SERVER) }.ok();
     BINDINGS.with_borrow_mut(|all| {
         all.insert(
             key,
             Binding {
                 provider,
                 owner: Rc::downgrade(&x.0),
+                annotations,
             },
         );
     });
+    let initial = x.0.m.borrow().clone();
+    annotate(x, &initial);
     Ok(())
+}
+
+// The stock OLEACC trackbar proxy bypasses wxAccessible and normally
+// normalizes every position to 0..100. Map only the active tick to keep
+// storage bounded even for fine logarithmic ranges.
+pub(super) fn annotate(x: &ExactSlider, m: &Model) {
+    let hwnd = HWND(x.0.slider.get_handle());
+    let Some(service) = lookup(hwnd.0 as usize).and_then(|b| b.annotations) else {
+        return;
+    };
+    let value = m.display();
+    // The delimiter must be absent from the label, including the unit.
+    let Some(d) = (33..=0xffff)
+        .filter_map(char::from_u32)
+        .find(|c| !c.is_ascii_digit() && !value.contains(*c))
+    else {
+        return;
+    };
+    let map = windows_core::HSTRING::from(format!("A{d}0{d}{}{d}{value}{d}", m.position()));
+    unsafe {
+        let _ = service.SetHwndPropStr(
+            hwnd,
+            OBJID_CLIENT.0 as u32,
+            CHILDID_SELF,
+            PROPID_ACC_VALUEMAP,
+            &map,
+        );
+    }
 }
 
 pub(super) fn refresh(x: &ExactSlider, name: Option<&str>, m: &Model) {
@@ -240,6 +278,16 @@ unsafe extern "system" fn subclass(
         }
         let removed = BINDINGS.with_borrow_mut(|all| all.remove(&key));
         if let Some(b) = removed {
+            if let Some(service) = b.annotations {
+                unsafe {
+                    let _ = service.ClearHwndProps(
+                        hwnd,
+                        OBJID_CLIENT.0 as u32,
+                        CHILDID_SELF,
+                        &[PROPID_ACC_VALUEMAP],
+                    );
+                }
+            }
             if let Ok(mut state) = b.provider.state.write() {
                 *state = None
             }
