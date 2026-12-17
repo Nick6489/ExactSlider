@@ -53,6 +53,11 @@ fn main() {
                 .with_name(name)
                 .with_range(min, max)
                 .with_value(v)
+                .with_detent(match name {
+                    "Percentage" => Some(50.0),
+                    "Gain" => Some(0.0),
+                    _ => None,
+                })
                 .with_resolution(r)
                 .with_step(step)
                 .with_page_step(page)

@@ -3,6 +3,13 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,Accessibility
 Add-Type -CompilerOptions "/nowarn:1701" -ReferencedAssemblies UIAutomationClient,UIAutomationTypes,WindowsBase,Accessibility -TypeDefinition 'using System.Windows.Automation; using System; using System.Runtime.InteropServices;
 public class SliderProbe {
+    [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr hwnd, uint msg, int key, int flags);
+    public static void Zero(IntPtr hwnd, bool keypad) {
+        int key = keypad ? 0x60 : 0x30;
+        int flags = keypad ? 0x520001 : 0x0b0001;
+        if (!PostMessageW(hwnd, 0x100, key, flags) || !PostMessageW(hwnd, 0x101, key, flags | unchecked((int)0xc0000000)))
+            throw new InvalidOperationException("Cannot send zero key");
+    }
     // MSAA may return a null BSTR for an absent description.
     public static string Description(object obj) {
         return ((Accessibility.IAccessible)obj).get_accDescription(0);
@@ -73,7 +80,19 @@ try {
             if ($std.accValue(0) -ne '-5.625 dB' -or $v.Current.Value -ne '-5.625 dB' -or $obj.accValue(0) -ne '-5.625 dB') { throw 'Numeric write failed' }
             for ($i=0; $i -lt 20 -and !([SliderProbe]::TextEvent -and [SliderProbe]::NumericEvent); $i++) { Start-Sleep -Milliseconds 100 }
             if (![SliderProbe]::TextEvent -or ![SliderProbe]::NumericEvent) { throw "Missing change events. Text $([SliderProbe]::TextEvent), numeric $([SliderProbe]::NumericEvent)" }
-            "Gain writes, fine adjustment and events passed"
+            foreach ($keypad in $false, $true) {
+                $r.SetValue(-5.625)
+                [SliderProbe]::Zero($s.Current.NativeWindowHandle, $keypad)
+                Start-Sleep -Milliseconds 150
+                if ($r.Current.Value -ne 0 -or $obj.accValue(0) -ne "0.000 dB") { throw "Gain detent failed, keypad=$keypad" }
+            }
+            "Gain writes, fine adjustment, events and detent passed"
+        }
+        if ($s.Current.Name -eq "Percentage") {
+            $r.SetValue(73)
+            [SliderProbe]::Zero($s.Current.NativeWindowHandle, $false)
+            Start-Sleep -Milliseconds 150
+            if ($r.Current.Value -ne 50) { throw "Nonzero detent failed" }
         }
     }
     if (!$gain) { throw 'No gain slider found' }

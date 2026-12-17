@@ -16,6 +16,7 @@ pub(crate) struct Model {
     pub page: f64,
     pub value: f64,
     pub reset: f64,
+    detent: Option<f64>,
     pub mapping: Mapping,
     pub precision: usize,
     pub unit: String,
@@ -33,6 +34,7 @@ impl Default for Model {
             page: 10.,
             value: 0.,
             reset: 0.,
+            detent: None,
             mapping: Mapping::Linear,
             precision: 0,
             unit: String::new(),
@@ -114,6 +116,19 @@ impl Model {
         self.value = next;
         Ok(changed && notify)
     }
+    pub fn set_detent(&mut self, target: Option<f64>) -> Result {
+        if target.is_some_and(|v| !(self.min..=self.max).contains(&v)) {
+            return Err("Detent must be within the slider range");
+        }
+        self.detent = target;
+        Ok(())
+    }
+    pub fn detent(&self) -> Option<f64> {
+        // Preserve the requested target across temporary range and resolution changes.
+        self.detent
+            .filter(|v| (self.min..=self.max).contains(v))
+            .map(|v| self.snap(v))
+    }
     pub fn adjust(&mut self, delta: f64) -> bool {
         self.update((self.value + delta).clamp(self.min, self.max), true)
             .unwrap()
@@ -186,6 +201,40 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detent_is_optional_and_independent_of_reset_and_steps() {
+        let mut m = Model {
+            min: -18.,
+            max: 18.,
+            resolution: 0.001,
+            step: 0.5,
+            value: -4.25,
+            reset: -6.,
+            ..Model::default()
+        };
+        m.configure().unwrap();
+        assert_eq!(m.detent(), None);
+        m.set_detent(Some(0.)).unwrap();
+        assert_eq!(m.value, -4.25);
+        assert!(m.update(m.detent().unwrap(), true).unwrap());
+        assert!(!m.update(m.detent().unwrap(), true).unwrap());
+        assert_eq!(m.value, 0.);
+        assert_eq!(m.reset, -6.);
+        m.set_detent(Some(3.125)).unwrap();
+        for invalid in [f64::NAN, f64::INFINITY, -19., 19.] {
+            assert!(m.set_detent(Some(invalid)).is_err());
+        }
+        assert_eq!(m.detent(), Some(3.125));
+        m.max = 3.;
+        m.configure().unwrap();
+        assert_eq!(m.detent(), None);
+        m.max = 18.;
+        m.resolution = 0.1;
+        m.configure().unwrap();
+        assert_eq!(m.detent(), Some(3.1));
+        m.set_detent(None).unwrap();
+        assert_eq!(m.detent(), None);
+    }
     #[test]
     fn mappings() {
         for mut m in [

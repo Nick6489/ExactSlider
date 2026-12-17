@@ -75,7 +75,7 @@ pub fn run() {
     );
     let params = Arc::new(Params::default());
     let mut sliders = Vec::new();
-    for (i, (name, min, max, value, r, step, page, digits, unit, map)) in [
+    for (i, (name, min, max, value, r, step, page, digits, unit, map, detent)) in [
         (
             "Filter frequency",
             20.,
@@ -87,6 +87,7 @@ pub fn run() {
             3,
             "Hz",
             Logarithmic,
+            None,
         ),
         (
             "Filter gain",
@@ -99,8 +100,9 @@ pub fn run() {
             3,
             "dB",
             Linear,
+            Some(0.0),
         ),
-        ("Q", 0.1, 10., 0.707, 0.001, 0.1, 1., 3, "", Linear),
+        ("Q", 0.1, 10., 0.707, 0.001, 0.1, 1., 3, "", Linear, None),
         (
             "Output level",
             -60.,
@@ -112,6 +114,7 @@ pub fn run() {
             2,
             "dB",
             Linear,
+            None,
         ),
         (
             "Sine frequency",
@@ -124,6 +127,7 @@ pub fn run() {
             3,
             "Hz",
             Logarithmic,
+            None,
         ),
     ]
     .into_iter()
@@ -133,6 +137,7 @@ pub fn run() {
             .with_name(name)
             .with_range(min, max)
             .with_value(value)
+            .with_detent(detent)
             .with_resolution(r)
             .with_step(step)
             .with_page_step(page)

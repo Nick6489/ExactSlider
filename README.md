@@ -23,6 +23,7 @@ fn add_gain(panel: &Panel, sizer: &BoxSizer, status: TextCtrl) -> ExactSlider {
         .with_range(-60.0, 12.0)
         .with_value(-6.125)
         .with_default_value(0.0)
+        .with_detent(0.0)
         .with_resolution(0.001)
         .with_step(0.5)
         .with_page_step(3.0)
@@ -47,9 +48,14 @@ Use a labeled, keyboard-reachable read-only status field. Each registration adds
 | Left or Down | Subtract one step | Native text navigation |
 | Page Up or Page Down | Add or subtract a page | Native editing |
 | Home or End | Minimum or maximum | Start or end of text |
+| 0 or keypad 0 | Jump to the configured detent, if enabled | Type a zero |
 | Enter or keypad Enter | Select the whole number for editing | Validate, close and focus the slider |
 | Escape | Leave to the host | Discard and focus the slider |
 | Tab or Shift+Tab | Navigate | Discard and continue navigation |
+
+The detent is an optional target for the unmodified 0 key. It is off by default. Use `.with_detent(0.0)` for neutral gain or `.with_detent(50.0)` for the center of a percentage range. The target is independent of reset and uses the slider resolution. Pressing 0 keeps focus on the slider and fires a user change only if the value changes. It does not affect mouse movement.
+
+Use `set_detent(value)` to change the target and `set_detent(None)` to disable it. Invalid or out-of-range targets are rejected. If a later range change excludes the target, the shortcut stays inactive until the target is in range again. Read the effective target with `detent()`.
 
 Clicking away also cancels. Copy, paste and modified navigation remain native. Unmodified keypad navigation codes are supported. The character hook consumes handled keys before dialog defaults, with a key-down fallback. wxDragon's natural keys use one native tick and a tenth of the native range, so they are left off. Only one path handles a consumed adjustment.
 
@@ -103,7 +109,7 @@ The basic example has percentage, signed gain, log frequency and Q controls, a Q
 
 ## ExactEQ
 
-Start with a low device volume. Select the output, source and filter, then press Play. The default is pink noise with output at -30 dB. No input device or WAV file is needed. Device and source changes require Stop. Filter type, bypass and enabled sliders work live. Reset restores frequency, gain and Q. If there is no usable output the controls remain available and Play is disabled.
+Start with a low device volume. Select the output, source and filter, then press Play. The default is pink noise with output at -30 dB. No input device or WAV file is needed. Device and source changes require Stop. Filter type, bypass and enabled sliders work live. Press 0 on Filter gain to return that band to 0 dB. Output level and the other sliders have no detent. Reset restores frequency, gain and Q. If there is no usable output the controls remain available and Play is disabled.
 
 | Parameter | Range | Resolution | Arrow | Page |
 | --- | --- | --- | --- | --- |

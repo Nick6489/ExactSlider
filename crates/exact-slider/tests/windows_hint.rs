@@ -90,7 +90,28 @@ fn check_hint(enter_before_hint: bool) {
                     .unwrap(),
                 UIA_EditControlTypeId
             );
+            // Zero in the editor belongs to the draft, even on a slider with a detent.
+            key(0x30, 0x0b0001);
+            sleep(Duration::from_millis(100));
+            let editor = automation.GetFocusedElement().unwrap();
+            assert_eq!(editor.CurrentControlType().unwrap(), UIA_EditControlTypeId);
+            assert_eq!(editor.CurrentProcessId().unwrap() as u32, app.id());
+            let mut text = [0u16; 32];
+            let len = SendMessageW(
+                editor.CurrentNativeWindowHandle().unwrap(),
+                WM_GETTEXT,
+                Some(WPARAM(text.len())),
+                Some(LPARAM(text.as_mut_ptr() as isize)),
+            )
+            .0 as usize;
+            assert_eq!(String::from_utf16_lossy(&text[..len]), "0");
             key(27, 0x10001);
+            sleep(Duration::from_millis(100));
+            let gain = automation.GetFocusedElement().unwrap();
+            assert_eq!(gain.CurrentName().unwrap(), "Gain");
+            let range: IUIAutomationRangeValuePattern =
+                gain.GetCurrentPatternAs(UIA_RangeValuePatternId).unwrap();
+            assert_eq!(range.CurrentValue().unwrap(), -4.25);
             tab();
             assert!(
                 matches!(

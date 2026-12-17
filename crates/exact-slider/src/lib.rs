@@ -19,6 +19,7 @@ pub struct Builder<'a> {
     notify_hint: bool,
     initial: Option<f64>,
     default: Option<f64>,
+    detent: Option<f64>,
 }
 macro_rules! option {
     ($method:ident,$field:ident,$ty:ty) => {
@@ -62,10 +63,17 @@ impl Builder<'_> {
         self.default = Some(v);
         self
     }
+    /// Enable unmodified 0 and keypad 0 in slider mode. The target is in
+    /// engineering units and is independent of the initial and reset values.
+    pub fn with_detent(mut self, value: impl Into<Option<f64>>) -> Self {
+        self.detent = value.into();
+        self
+    }
     /// Validate all parameters before creating the native children.
     pub fn build(mut self) -> Result<ExactSlider> {
         let m = &mut self.m;
         m.configure()?;
+        m.set_detent(self.detent)?;
         m.update(self.initial.unwrap_or(m.value), false)?;
         m.reset = m.value;
         if let Some(d) = self.default {
@@ -202,6 +210,7 @@ impl ExactSlider {
             notify_hint: true,
             initial: None,
             default: None,
+            detent: None,
         }
     }
     pub fn value(&self) -> f64 {
@@ -225,6 +234,14 @@ impl ExactSlider {
         let fire = self.0.m.borrow_mut().update(v, notify)?;
         self.sync(fire);
         Ok(())
+    }
+    /// Set the 0-key target without changing the value. Pass None to disable it.
+    pub fn set_detent(&self, value: impl Into<Option<f64>>) -> Result {
+        self.0.m.borrow_mut().set_detent(value.into())
+    }
+    /// Effective target at the current resolution, or None if disabled or outside the current range.
+    pub fn detent(&self) -> Option<f64> {
+        self.0.m.borrow().detent()
     }
     pub fn reset(&self) {
         let v = self.0.m.borrow().reset;
@@ -397,6 +414,13 @@ impl ExactSlider {
                 e.skip(false);
                 self.cancel_edit()
             }
+            return;
+        }
+        if (code == i32::from(b'0') || code == WXK_NUMPAD0)
+            && let Some(target) = self.detent()
+        {
+            e.skip(false);
+            let _ = self.set_value_notify(target, true);
             return;
         }
         let mut m = self.0.m.borrow_mut();
