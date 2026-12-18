@@ -193,7 +193,14 @@ pub fn run() {
             play.enable(rate.is_some());
             status.change_value(&rate.map_or_else(
                 || "No usable output device. Sliders remain available.".into(),
-                |rate| format!("Stopped. {rate} Hz. Press Enter on a slider for exact entry."),
+                |rate| {
+                    let key = if cfg!(target_os = "macos") {
+                        "Return"
+                    } else {
+                        "Enter"
+                    };
+                    format!("Stopped. {rate} Hz. Press {key} on a slider for exact entry.")
+                },
             ))
         }
     };

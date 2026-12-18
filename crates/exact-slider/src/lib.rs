@@ -10,7 +10,11 @@ use std::{
 };
 use wxdragon::{keycode::*, prelude::*};
 
-const ENTRY_HINT: &str = "Press Enter to type an exact value.";
+const ENTRY_HINT: &str = if cfg!(target_os = "macos") {
+    "Press Return to type an exact value."
+} else {
+    "Press Enter to type an exact value."
+};
 
 pub struct Builder<'a> {
     parent: &'a dyn WxWidget,
