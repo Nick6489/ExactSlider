@@ -1,15 +1,19 @@
 # ExactSlider
 
-ExactSlider lets you explore a value with a native slider, then press Enter and type an exact number in the same space. It works with wxDragon sizers. A gain control can move in half-decibel steps while accepting -6.125 dB.
+ExactSlider is a native [wxDragon](https://crates.io/crates/wxdragon) control for Rust desktop apps. Adjust a value with the mouse or keyboard, then press Enter (Return on macOS) to type an exact number in place. For example, arrow keys can adjust gain by 0.5 dB while exact entry accepts -6.125 dB.
 
 ## Add the library
 
-Use a current stable Rust toolchain. From an application alongside this checkout, run the following commands. The path dependency works before publication.
+Use stable Rust and a native C++ build environment. wxDragon may download and build wxWidgets on the first build. See the [build instructions](https://github.com/Nick6489/ExactSlider#build-and-run) for platform requirements.
 
 ```sh
 cargo add wxdragon@0.9.25 --no-default-features
-cargo add exact-slider --path ../ExactSlider/crates/exact-slider
+cargo add exact-slider@0.1.0
 ```
+
+Before the first publication, or to test a local checkout, replace the second command with `cargo add exact-slider --path ../ExactSlider/crates/exact-slider` from a project beside this repository.
+
+To try the [basic example](https://github.com/Nick6489/ExactSlider/blob/main/crates/exact-slider/examples/basic.rs) from the repository checkout, run `cargo run -p exact-slider --example basic`. The separate ExactEQ audio demo is optional.
 
 Build on the wx GUI thread with an existing panel and sizer. Import the wxDragon prelude for standard widget operations.
 
@@ -49,7 +53,7 @@ Use a labeled, keyboard-reachable read-only status field. Each registration adds
 | Page Up or Page Down | Add or subtract a page | Native editing |
 | Home or End | Minimum or maximum | Start or end of text |
 | 0 or keypad 0 | Jump to the configured detent, if enabled | Type a zero |
-| Enter or keypad Enter | Select the whole number for editing | Validate, close and focus the slider |
+| Enter (Return on macOS) or keypad Enter | Select the whole number for editing | Validate, close and focus the slider |
 | Escape | Leave to the host | Discard and focus the slider |
 | Tab or Shift+Tab | Navigate | Discard and continue navigation |
 
@@ -78,16 +82,18 @@ The widget uses a stable Panel with a visible StaticText label and retained Slid
 wxDragon 0.9.25 receives stable accessibility labels, descriptions and formatted slider values. Native edit text supplies its own value. No speech API, custom drawing or JUCE dependency is used.
 
 - Windows gives keyboard focus to a wxPanel with the MSAA and UI Automation slider role. The native trackbar inside handles drawing and mouse input. It is skipped during keyboard navigation. The host uses the system highlight color to indicate focus and sends an MSAA value-change event when the engineering value changes. UIA Value exposes formatted text such as -6.125 dB. RangeValue supplies the engineering number, min, max and both increments. Both support writes and change events. The Windows-only windows and windows-core bindings are needed because wxDragon 0.9.25 does not expose a trackbar UIA provider hook. COM reads use snapshots, and changes return to the wx thread. The edit field stays native.
-- On macOS wxDragon sends the value to the native accessibility view. Verify the spoken result with VoiceOver.
+- On macOS, wxDragon supplies the value and native VoiceOver help. Press VO+Shift+H to hear “Press Return to type an exact value.” Automatic speech depends on VoiceOver settings.
 - GTK's wxDragon setters for accessible names, values and descriptions currently do nothing. Adjacent labels and the status field help, but Orca may expose native ticks and may lack the intended association.
 
 On Windows, the default hint uses a single [UI Automation notification](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationcoreapi/nf-uiautomationcoreapi-uiaraisenotificationevent) after 1.5 seconds of uninterrupted slider focus. Moving away or changing the value cancels the pending hint. Once the window sends the hint or the user opens exact entry, all sliders sharing that window skip subsequent notifications. This resets when the window is recreated.
 
-NVDA can speak both the focus description and the notification. To avoid duplication, the default mode omits the hint from MSAA Description and UIA HelpText. Validation errors still use the description. Readers that suppress notifications may skip the hint. Use `.with_entry_hint_notification(false)` for persistent help text alone. The notification API requires Windows 10 version 1709 or later. Other platforms retain the regular description.
+NVDA can speak both the focus description and the notification. To avoid duplication, the default mode omits the hint from MSAA Description and UIA HelpText. Validation errors still use the description. Readers that suppress notifications may skip the hint. Use `.with_entry_hint_notification(false)` for persistent help text alone. The notification API requires Windows 10 version 1709 or later.
 
-Why a separate Windows focus target? NVDA spoke the engineering values with the original native trackbar. JAWS still announced percentages even after UIA and the standard OLEACC proxy both returned formatted values. With JAWS running, the focused trackbar received direct position and range queries. The midpoint of the gain range is 0 dB, which those numbers can express as 50%. The new focus target has no native trackbar position API. A JAWS user confirmed that this restored engineering values. The child keeps its OLEACC value map for clients that query it directly. Repeat the JAWS and NVDA listening checks after changes. A reusable upstream wxDragon slider host and GTK label and formatted range value support would simplify this implementation.
+### JAWS and arrow keys
 
-JAWS speaks the previous value on Up Arrow and Down Arrow. Its default `SayLineUnit` script speaks its cached value right away. Left/Right, Page Up/Down and Home/End wait two tenths of a second first. The slider updates within milliseconds, but JAWS processes the change event after speaking. No change in the application can avoid this. It affects any custom MSAA slider that JAWS cannot read directly. Other keys and NVDA are unaffected. [jaws/SliderUpDownFix.jss](jaws/SliderUpDownFix.jss) is an app script scaffold that adds the same wait for Up/Down. It explains how to adapt it to any program. The issue is reported to Freedom Scientific in [jaws/freedom-scientific-report.md](jaws/freedom-scientific-report.md).
+On Windows, the accessible slider receives keyboard focus while the native trackbar draws the thumb and handles mouse input. This lets JAWS read values such as 0.000 dB instead of a percentage.
+
+In testing with JAWS 2027, Up and Down sometimes spoke the previous value because JAWS read its cache before processing the change event. Left and Right adjust by the same step and spoke the updated value. See the [optional JAWS app script](https://github.com/Nick6489/ExactSlider/blob/main/jaws/SliderUpDownFix.jss) and [diagnostic report](https://github.com/Nick6489/ExactSlider/blob/main/jaws/freedom-scientific-report.md) for details.
 
 ## Build and run
 

@@ -1,4 +1,4 @@
-//! Native wxDragon slider with temporary exact entry. See the basic example.
+#![doc = include_str!("../README.md")]
 mod model;
 #[cfg(windows)]
 mod uia;
@@ -16,6 +16,7 @@ const ENTRY_HINT: &str = if cfg!(target_os = "macos") {
     "Press Enter to type an exact value."
 };
 
+/// Configure a slider on the GUI thread. Start with [`ExactSlider::builder`].
 pub struct Builder<'a> {
     parent: &'a dyn WxWidget,
     name: String,
@@ -26,7 +27,8 @@ pub struct Builder<'a> {
     detent: Option<f64>,
 }
 macro_rules! option {
-    ($method:ident,$field:ident,$ty:ty) => {
+    ($method:ident,$field:ident,$ty:ty,$doc:literal) => {
+        #[doc = $doc]
         pub fn $method(mut self, v: $ty) -> Self {
             self.m.$field = v;
             self
@@ -34,11 +36,37 @@ macro_rules! option {
     };
 }
 impl Builder<'_> {
-    option!(with_resolution, resolution, f64);
-    option!(with_step, step, f64);
-    option!(with_page_step, page, f64);
-    option!(with_mapping, mapping, Mapping);
-    option!(with_precision, precision, usize);
+    option!(
+        with_resolution,
+        resolution,
+        f64,
+        "Set the positive spacing of representable values, starting at the minimum."
+    );
+    option!(
+        with_step,
+        step,
+        f64,
+        "Set the positive arrow-key increment in value units."
+    );
+    option!(
+        with_page_step,
+        page,
+        f64,
+        "Set the positive Page Up and Page Down increment in value units."
+    );
+    option!(
+        with_mapping,
+        mapping,
+        Mapping,
+        "Choose how the thumb position maps to the value."
+    );
+    option!(
+        with_precision,
+        precision,
+        usize,
+        "Set the number of displayed fractional digits (0 to 15), independently of resolution."
+    );
+    /// Set the displayed suffix, such as `dB`. Users may include it in exact entry.
     pub fn with_unit(mut self, v: &str) -> Self {
         self.m.unit = v.into();
         self
@@ -50,19 +78,23 @@ impl Builder<'_> {
         self.notify_hint = enabled;
         self
     }
+    /// Set the visible label and accessible name for both input modes.
     pub fn with_name(mut self, v: &str) -> Self {
         self.name = v.into();
         self
     }
+    /// Set inclusive bounds. The maximum must exceed the minimum.
     pub fn with_range(mut self, min: f64, max: f64) -> Self {
         self.m.min = min;
         self.m.max = max;
         self
     }
+    /// Set the initial value within the range. Also sets the reset target unless overridden.
     pub fn with_value(mut self, v: f64) -> Self {
         self.initial = Some(v);
         self
     }
+    /// Set the target for [`ExactSlider::reset`] independently of the initial value.
     pub fn with_default_value(mut self, v: f64) -> Self {
         self.default = Some(v);
         self
@@ -206,6 +238,8 @@ impl WxWidget for ExactSlider {
     }
 }
 impl ExactSlider {
+    /// Start a linear slider named “Value” from 0 to 100, initially at 0.
+    /// Resolution and arrow step default to 1, page step to 10 and precision to 0.
     pub fn builder(parent: &dyn WxWidget) -> Builder<'_> {
         Builder {
             parent,
@@ -217,18 +251,23 @@ impl ExactSlider {
             detent: None,
         }
     }
+    /// Return the committed value, even while the user is editing a draft.
     pub fn value(&self) -> f64 {
         self.0.m.borrow().value
     }
+    /// Return whether the exact-entry field is active.
     pub fn is_editing(&self) -> bool {
         self.0.m.borrow().editing
     }
+    /// Add a listener for user changes and explicitly requested programmatic notifications.
     pub fn on_value_changed(&self, f: impl Fn(f64) + 'static) {
         self.0.changed.borrow_mut().push(Rc::new(f))
     }
+    /// Add a listener for rejected drafts. The message includes the allowed range.
     pub fn on_validation_error(&self, f: impl Fn(String) + 'static) {
         self.0.error.borrow_mut().push(Rc::new(f))
     }
+    /// Snap an in-range value to the grid without calling change listeners.
     pub fn set_value(&self, v: f64) -> Result {
         self.set_value_notify(v, false)
     }
@@ -247,6 +286,7 @@ impl ExactSlider {
     pub fn detent(&self) -> Option<f64> {
         self.0.m.borrow().detent()
     }
+    /// Restore the configured default or initial value without calling change listeners.
     pub fn reset(&self) {
         let v = self.0.m.borrow().reset;
         let _ = self.set_value(v);
@@ -268,15 +308,19 @@ impl ExactSlider {
             m.max = max
         })
     }
+    /// Change the grid spacing and snap the current and reset values to the new grid.
     pub fn set_resolution(&self, r: f64) -> Result {
         self.configure(|m| m.resolution = r)
     }
+    /// Change the displayed and accepted suffix without converting the value.
     pub fn set_unit(&self, u: &str) -> Result {
         self.configure(|m| m.unit = u.into())
     }
+    /// Change the arrow-key increment to a positive finite value.
     pub fn set_step(&self, s: f64) -> Result {
         self.configure(|m| m.step = s)
     }
+    /// Change the page-key increment to a positive finite value.
     pub fn set_page_step(&self, s: f64) -> Result {
         self.configure(|m| m.page = s)
     }
@@ -310,6 +354,7 @@ impl ExactSlider {
             self.notify(m.value)
         }
     }
+    /// Show the editor and select the current number if the slider is visible and enabled.
     pub fn begin_edit(&self) {
         if !self.is_valid() || !self.is_enabled() || !self.is_shown() {
             return;
@@ -327,9 +372,11 @@ impl ExactSlider {
             self.0.edit.select_all();
         }
     }
+    /// Validate the draft and return focus to the slider. Invalid input leaves the value intact.
     pub fn commit_edit(&self) {
         self.finish(true, true)
     }
+    /// Discard any draft and return focus to the slider.
     pub fn cancel_edit(&self) {
         self.finish(false, true)
     }

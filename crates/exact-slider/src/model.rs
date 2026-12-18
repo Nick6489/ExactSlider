@@ -1,10 +1,14 @@
+/// How slider positions map to values. Keyboard increments stay additive in both modes.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub enum Mapping {
+    /// Equal distances represent equal differences in value.
     #[default]
     Linear,
+    /// Equal distances represent equal ratios. The minimum must be positive.
     Logarithmic,
 }
 
+/// A slider operation that can fail with a static validation or setup message.
 pub type Result<T = ()> = std::result::Result<T, &'static str>;
 
 #[derive(Clone)]

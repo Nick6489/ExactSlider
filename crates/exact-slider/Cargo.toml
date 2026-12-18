@@ -4,11 +4,13 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native wxDragon slider with exact decimal entry and linear or logarithmic mapping"
+description = "Accessible wxDragon slider with exact decimal entry, configurable keyboard steps, and linear or logarithmic mapping"
+readme = "README.md"
+keywords = ["accessibility", "slider", "wxdragon", "wxwidgets", "gui"]
+categories = ["gui", "accessibility"]
 
 [dependencies]
 wxdragon.workspace = true
-
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = '3'
