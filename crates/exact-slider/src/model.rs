@@ -176,6 +176,17 @@ impl Model {
             .trim_end()
             .into()
     }
+    /// Texts at least as wide as that of every value in the range. All digits are zeros because
+    /// digits may differ in width.
+    pub fn widest_displays(&self) -> [String; 2] {
+        [self.min, self.max].map(|value| {
+            let end = Self {
+                value,
+                ..self.clone()
+            };
+            end.display().replace(|c: char| c.is_ascii_digit(), "0")
+        })
+    }
     pub fn begin(&mut self) -> Option<String> {
         if std::mem::replace(&mut self.editing, true) {
             return None;
@@ -332,6 +343,28 @@ mod tests {
             m.resolution = 0.5;
             m.configure().unwrap();
             assert_eq!(m.value, 10.01);
+        }
+    }
+    #[test]
+    fn no_display_is_longer_than_the_widest() {
+        let mut m = Model {
+            min: -60.,
+            max: 12.,
+            resolution: 0.125,
+            precision: 3,
+            unit: "dB".into(),
+            ..Model::default()
+        };
+        m.configure().unwrap();
+        assert_eq!(m.widest_displays(), ["-00.000 dB", "00.000 dB"]);
+        for (min, max, precision) in [(-60., 12., 3), (-0.5, 99.96, 1), (-9.99, 10., 0)] {
+            (m.min, m.max, m.precision) = (min, max, precision);
+            m.configure().unwrap();
+            let longest = m.widest_displays().map(|s| s.len()).into_iter().max();
+            for i in 0..=((max - min) / m.resolution) as i32 {
+                m.update(min + f64::from(i) * m.resolution, false).unwrap();
+                assert!(Some(m.display().len()) <= longest, "{}", m.display());
+            }
         }
     }
     #[test]

@@ -8,7 +8,7 @@ Use stable Rust and a native C++ build environment. wxDragon may download and bu
 
 ```sh
 cargo add wxdragon@0.9.25 --no-default-features
-cargo add exact-slider@0.1.0
+cargo add exact-slider@0.1.1
 ```
 
 To try the [basic example](https://github.com/Nick6489/ExactSlider/blob/main/crates/exact-slider/examples/basic.rs) from the repository checkout, run `cargo run -p exact-slider --example basic`. The separate ExactEQ audio demo is optional.
@@ -32,6 +32,7 @@ fn add_gain(panel: &Panel, sizer: &BoxSizer, status: TextCtrl) -> ExactSlider {
         .with_precision(3)
         .with_unit("dB")
         .with_mapping(Mapping::Linear)
+        .with_value_label(true)
         .build().expect("valid gain range");
     sizer.add(&gain, 0, SizerFlag::Expand | SizerFlag::All, 8);
     gain.on_value_changed(move |v| status.change_value(&format!("{v} dB")));
@@ -41,6 +42,12 @@ fn add_gain(panel: &Panel, sizer: &BoxSizer, status: TextCtrl) -> ExactSlider {
 ```
 
 Use a labeled, keyboard-reachable read-only status field. Each registration adds a listener. Avoid retaining a clone of a slider inside its own listener as this creates a reference cycle. Clones share the same native children and state. The parent owns the windows.
+
+## Show the value on screen
+
+By default the control shows its name and a thumb, as a standard slider does. Use `.with_value_label(true)` to show the formatted value too, such as -6.125 dB, at the right end of the line with the name. It is the counterpart of `SliderStyle::ValueLabel`, which shows whole numbers only.
+
+The text changes with every change of the value, before listeners run. During exact entry it keeps the committed value. It has room for every value in the range, so it stays in place, and range, resolution and unit changes adjust that room. It is for sighted users: it takes no focus and is not part of the accessible name, because the slider itself reports the value.
 
 ## Keyboard and editing
 

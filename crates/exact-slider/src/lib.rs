@@ -16,12 +16,18 @@ const ENTRY_HINT: &str = if cfg!(target_os = "macos") {
     "Press Enter to type an exact value."
 };
 
+/// wxST_NO_AUTORESIZE, which wxDragon's `StaticTextStyle` does not offer.
+const ST_NO_AUTORESIZE: i64 = 1;
+/// The least distance between the name and the value label.
+const LABEL_GAP: i32 = 8;
+
 /// Configure a slider on the GUI thread. Start with [`ExactSlider::builder`].
 pub struct Builder<'a> {
     parent: &'a dyn WxWidget,
     name: String,
     m: Model,
     notify_hint: bool,
+    value_label: bool,
     initial: Option<f64>,
     default: Option<f64>,
     detent: Option<f64>,
@@ -76,6 +82,13 @@ impl Builder<'_> {
     /// Using only one channel prevents duplicate speech on focus.
     pub fn with_entry_hint_notification(mut self, enabled: bool) -> Self {
         self.notify_hint = enabled;
+        self
+    }
+    /// Show the formatted value beside the name, as `SliderStyle::ValueLabel` does for a
+    /// standard slider. Off by default. The text is for sighted users: it takes no focus and is
+    /// not part of the accessible name, because the slider itself reports the value.
+    pub fn with_value_label(mut self, shown: bool) -> Self {
+        self.value_label = shown;
         self
     }
     /// Set the visible label and accessible name for both input modes.
@@ -145,20 +158,32 @@ impl Builder<'_> {
             .with_style(TextCtrlStyle::ProcessEnter)
             .build();
         edit.show(false);
-        let size = slider_host.get_best_size();
-        let other = edit.get_best_size();
-        panel.set_min_size(Size::new(
-            size.width.max(other.width),
-            size.height.max(other.height) + label.get_best_size().height,
-        ));
+        // Created last: a screen reader may take the text before a control for its name.
+        let value_label = self.value_label.then(|| {
+            let text = StaticText::builder(&panel)
+                // As in wxSlider. Aligned to the right, the soft edge of the last digit is cut off.
+                .with_style(StaticTextStyle::AlignCenterHorizontal)
+                .build();
+            // Keep the width reserved by `fit` when the text changes.
+            text.set_style_raw(text.get_style_raw() | ST_NO_AUTORESIZE);
+            text
+        });
         let layout = BoxSizer::builder(Orientation::Vertical).build();
-        layout.add(&label, 0, SizerFlag::Expand, 0);
+        if let Some(text) = &value_label {
+            let row = BoxSizer::builder(Orientation::Horizontal).build();
+            row.add(&label, 1, SizerFlag::Expand, 0);
+            row.add(text, 0, SizerFlag::Left, label.from_dip_int(LABEL_GAP));
+            layout.add_sizer(&row, 0, SizerFlag::Expand, 0);
+        } else {
+            layout.add(&label, 0, SizerFlag::Expand, 0);
+        }
         layout.add(&slider_host, 1, SizerFlag::Expand, 0);
         layout.add(&edit, 1, SizerFlag::Expand, 0);
         panel.set_sizer(layout, true);
         let x = ExactSlider(Rc::new(Inner {
             panel,
             label,
+            value_label,
             slider,
             slider_host,
             edit,
@@ -168,6 +193,7 @@ impl Builder<'_> {
             changed: RefCell::default(),
             error: RefCell::default(),
         }));
+        x.fit();
         x.set_name(&self.name);
         x.sync(false);
         #[cfg(windows)]
@@ -180,6 +206,7 @@ type Listeners<T> = RefCell<Vec<Rc<dyn Fn(T)>>>;
 struct Inner {
     panel: Panel,
     label: StaticText,
+    value_label: Option<StaticText>,
     slider: Slider,
     #[cfg(windows)]
     slider_host: Panel,
@@ -235,6 +262,9 @@ impl WxWidget for ExactSlider {
             w.set_name(name);
             w.set_accessibility_label(name)
         }
+        if self.0.value_label.is_some() {
+            self.fit()
+        }
     }
 }
 impl ExactSlider {
@@ -246,6 +276,7 @@ impl ExactSlider {
             name: "Value".into(),
             m: Model::default(),
             notify_hint: true,
+            value_label: false,
             initial: None,
             default: None,
             detent: None,
@@ -299,7 +330,32 @@ impl ExactSlider {
         *self.0.m.borrow_mut() = m;
         self.0.slider.set_range(0, ticks);
         self.sync(false);
+        if self.0.value_label.is_some() {
+            self.fit()
+        }
         Ok(())
+    }
+    /// Set the minimum size. A value label gets room for every value in the range, so that it
+    /// does not move while the value changes.
+    fn fit(&self) {
+        let x = &self.0;
+        let size = x.slider_host.get_best_size();
+        let other = x.edit.get_best_size();
+        let name = x.label.get_best_size();
+        let mut width = size.width.max(other.width);
+        if let Some(text) = &x.value_label {
+            let widest = (x.m.borrow().widest_displays().iter())
+                .map(|s| text.get_text_extent(s).width)
+                .max()
+                .unwrap_or_default();
+            text.set_min_size(Size::new(widest + text.from_dip_int(2), name.height));
+            width = width.max(name.width + text.from_dip_int(LABEL_GAP + 2) + widest);
+        }
+        x.panel.set_min_size(Size::new(
+            width,
+            size.height.max(other.height) + name.height,
+        ));
+        x.panel.layout();
     }
     /// Atomically replace the range, clamping the current and reset values.
     pub fn set_range(&self, min: f64, max: f64) -> Result {
@@ -341,6 +397,10 @@ impl ExactSlider {
         #[cfg(windows)]
         let published = uia::publish(self, None, &m);
         self.0.slider.set_value(m.position());
+        if let Some(text) = &self.0.value_label {
+            // An ampersand in the unit is no access key.
+            text.set_label(&m.display().replace('&', "&&"))
+        }
         #[cfg(windows)]
         if let Some(p) = published {
             p.announce(self, None, &m)

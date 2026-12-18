@@ -1,5 +1,9 @@
 # ExactSlider release notes
 
+## 0.1.1
+
+- Add `with_value_label(true)` to show the formatted value beside the name, as `SliderStyle::ValueLabel` does for a standard slider. It is off by default, so existing layouts do not change. What screen readers report stays the same.
+
 ## 0.1.0
 
 First release of the `exact-slider` library for wxDragon.

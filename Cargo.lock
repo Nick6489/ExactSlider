@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "exact-eq"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cpal",
  "embed-resource",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "exact-slider"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "embed-resource",
  "windows",

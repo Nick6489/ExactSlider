@@ -8,7 +8,7 @@ Use stable Rust and a native C++ build environment. wxDragon may download and bu
 
 ```sh
 cargo add wxdragon@0.9.25 --no-default-features
-cargo add exact-slider@0.1.0
+cargo add exact-slider@0.1.1
 ```
 
 Before the first publication, or to test a local checkout, replace the second command with `cargo add exact-slider --path ../ExactSlider/crates/exact-slider` from a project beside this repository.
@@ -34,6 +34,7 @@ fn add_gain(panel: &Panel, sizer: &BoxSizer, status: TextCtrl) -> ExactSlider {
         .with_precision(3)
         .with_unit("dB")
         .with_mapping(Mapping::Linear)
+        .with_value_label(true)
         .build().expect("valid gain range");
     sizer.add(&gain, 0, SizerFlag::Expand | SizerFlag::All, 8);
     gain.on_value_changed(move |v| status.change_value(&format!("{v} dB")));
@@ -43,6 +44,12 @@ fn add_gain(panel: &Panel, sizer: &BoxSizer, status: TextCtrl) -> ExactSlider {
 ```
 
 Use a labeled, keyboard-reachable read-only status field. Each registration adds a listener. Avoid retaining a clone of a slider inside its own listener as this creates a reference cycle. Clones share the same native children and state. The parent owns the windows.
+
+## Show the value on screen
+
+By default the control shows its name and a thumb, as a standard slider does. Use `.with_value_label(true)` to show the formatted value too, such as -6.125 dB, at the right end of the line with the name. It is the counterpart of `SliderStyle::ValueLabel`, which shows whole numbers only.
+
+The text changes with every change of the value, before listeners run. During exact entry it keeps the committed value. It has room for every value in the range, so it stays in place, and range, resolution and unit changes adjust that room. It is for sighted users: it takes no focus and is not part of the accessible name, because the slider itself reports the value.
 
 ## Keyboard and editing
 
@@ -131,6 +138,12 @@ Frequency maxima also respect 45% of device rate. Shelves use fixed slope 1 and 
 CPAL 0.18.2 uses the selected device's default configuration. F32, F64, I16, I32 and U16 output are supported. Hound 3.5.1 decodes common integer PCM and 32-bit float WAVs while stopped. Loading is synchronous and capped at 16 million frames. Channels are averaged to mono, linearly interpolated at device rate and looped. All output channels carry the same signal. Large files may pause the interface and linear resampling can alias.
 
 The audio callback reads atomic parameters at block boundaries. It generates pink noise, white noise or sine, or reads an immutable WAV buffer. A direct-form I biquad uses [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) formulas. Coefficients, bypass mix, sine frequency and output gain approach their targets with a 5 ms time constant. Stop lets gain decay before a UI timer drops the stream. Inputs use headroom and output clamps at ±0.8. This is a listening demo, with no calibrated loudness guarantee. Stream failures are signaled to the GUI, which reports them in Status.
+
+## Value label comparison
+
+On Windows, `cargo test -p exact-slider --test value_label` puts a standard wxSlider with `SliderStyle::ValueLabel` beside an ExactSlider. Both get the same keys, mouse input and calls. The test compares the text, pixels, font, state, Tab stops and accessibility events of the two labels, then checks decimals, units, exact entry, resizing and destruction. It runs on a desktop of its own, so it does not take the focus. Elsewhere it is skipped.
+
+Known differences from the standard slider on Windows: the label is on the line of the name, not below the slider. Each change updates the text once. The accessible name stays the name of the slider, while MSAA reports the value label as the name of a standard slider.
 
 ## Windows accessibility regression test
 

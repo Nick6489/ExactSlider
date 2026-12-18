@@ -64,6 +64,7 @@ fn main() {
                 .with_precision(precision)
                 .with_unit(unit)
                 .with_mapping(map)
+                .with_value_label(true)
                 .build()
                 .unwrap();
 
